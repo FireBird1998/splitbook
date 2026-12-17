@@ -6722,10 +6722,10 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     return { group, target };
   };
   /**
-   * Sends an admin's write to a member (#1252, #1253) or to the Group's settings (#1305), then reads the Group again whatever the
-   * answer, so the page shows the server's members. Null once the page was left or the session
-   * ended meanwhile, or when the Group itself refused or was gone: the page then says so, and
-   * `denied` resets the write's own state.
+   * Sends an admin's write to a member (#1252, #1253) or to the Group's settings (#1305), then
+   * reads the Group again whatever the answer, so the page shows the server's members and details.
+   * Null once the page was left or the session ended meanwhile, or when the Group itself refused
+   * or was gone: the page then says so, and `denied` resets the write's own state.
    */
   const sendMemberWrite = async (
     write: {
