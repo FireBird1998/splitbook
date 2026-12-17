@@ -263,6 +263,8 @@ export function fakeSplitbook() {
       nextOffset: null,
     } as unknown,
     assistantGroups: { groups: [] } as unknown,
+    /** Each account's preferred currency (#1306); unset reads as the server's default, INR. */
+    preferredCurrency: {} as Record<string, string>,
     home: { buckets: [] } as { buckets: unknown[]; groups?: unknown[] },
     balances: { [group._id]: { byCurrency: [] } } as Record<string, unknown>,
     expenses: { [group._id]: expensePage() } as Record<string, unknown>,
@@ -428,6 +430,7 @@ export function fakeSplitbook() {
         '/api/notifications/device',
         '/api/auth/mcp/connections',
         '/api/user/assistant-groups',
+        '/api/user/profile',
         ...Object.keys(world.pages).map((path) => new URL(path, 'http://local').pathname),
         ...world.groups.flatMap((g) =>
           [
@@ -454,7 +457,8 @@ export function fakeSplitbook() {
       ];
       if (
         !(method === 'GET' && readPaths.includes(url.pathname)) &&
-        !(method === 'POST' && writePaths.includes(url.pathname))
+        !(method === 'POST' && writePaths.includes(url.pathname)) &&
+        !(method === 'PATCH' && url.pathname === '/api/user/profile')
       ) {
         unanswered.push(`${method} ${request.path}`);
         return Response.json({ error: 'Not found', code: 'NOT_FOUND' }, { status: 404 });
@@ -540,6 +544,36 @@ export function fakeSplitbook() {
           world.groupsByAccount[user.id] ??
             world.groups.filter((g) => g.members.some((m) => m.user._id === user.id)),
         );
+      if (url.pathname === '/api/user/profile') {
+        // As the server: the name is trimmed, and member lists show it, read from the account.
+        const body = (method === 'PATCH' ? request.body : undefined) ?? {};
+        const name = typeof body.name === 'string' ? body.name.trim() : undefined;
+        if (name !== undefined && (name.length < 1 || name.length > 100))
+          return Response.json(
+            {
+              error: 'Validation error',
+              code: 'VALIDATION_ERROR',
+              details: [{ path: ['name'], message: name ? 'Name is too long' : 'Name is required' }],
+              status: 422,
+            },
+            { status: 422 },
+          );
+        if (name !== undefined) {
+          user.name = name;
+          for (const listed of world.groups)
+            for (const member of listed.members)
+              if (member.user._id === user.id) member.user.name = name;
+        }
+        if (typeof body.preferredCurrency === 'string')
+          world.preferredCurrency[user.id] = body.preferredCurrency;
+        return answer({
+          _id: user.id,
+          name: user.name,
+          email: user.email,
+          image: user.image ?? '',
+          preferredCurrency: world.preferredCurrency[user.id] ?? 'INR',
+        });
+      }
       if (url.pathname === '/api/auth/mcp/connections' && world.connections !== null)
         return Response.json(world.connections);
       if (url.pathname === '/api/user/assistant-groups' && world.assistantGroups !== null)

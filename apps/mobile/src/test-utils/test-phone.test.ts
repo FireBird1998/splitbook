@@ -438,7 +438,7 @@ it('reopens the same phone with the caller’s current runtime parts and build c
     parts: { newSubmissionKey: () => 'reopened-key' },
   });
   await app.restore();
-  app.startCreate();
+  await app.startCreate();
   app.updateCreation({ name: 'Reopened Group' });
   server.expectUnanswered('GET', '/api/groups/b00000000000000000000009');
   server.expectUnanswered('GET', '/api/groups/b00000000000000000000009/expenses');

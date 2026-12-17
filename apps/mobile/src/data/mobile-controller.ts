@@ -40,6 +40,7 @@ import { recurringNames } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
 import { createAssistants, emptyAssistants } from './assistants';
+import { closedProfile, createProfile, type Profile, type ProfileDraft } from './profile';
 import { tagManagement, tagRead, unresolvedTagRecord, type TagRead } from './tag-management';
 import { createReviewRun } from './review-run';
 import { DRAFT_GROUP_LIMIT_MESSAGE } from '@splitbook/shared/validators/expense-draft';
@@ -544,6 +545,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
     heldNotificationSource: null,
     sharedDraftCollection: emptySharedDraftCollection(),
     assistants: emptyAssistants(),
+    profile: closedProfile(),
     spending: { enabled: false, today: null, current: null, screen: null },
     tagManager: emptyTagManager(),
     currencyAdd: { groupId: null, status: 'idle', message: null },
@@ -858,6 +860,12 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     if (confirmation) next = { ...next, snackbar: confirmed(next, confirmation) };
     // Likewise Home's, and the Leave Group sheet belongs to Members and Group details.
     if (next.homeSnackbar && next.screen !== 'groups') next = { ...next, homeSnackbar: null };
+    // Your profile, and its Snackbar, belong to Account: leaving Settings ends them (#1306).
+    if (
+      !['settings', 'profile'].includes(next.screen) &&
+      (next.profile.status !== 'closed' || next.profile.snackbar !== null)
+    )
+      next = { ...next, profile: closedProfile() };
     if (next.leave.status !== 'closed' && next.screen !== 'members')
       next = { ...next, leave: closedLeave() };
     // A role change's progress, failure and Snackbar belong to the Members page they were made on.
@@ -1057,6 +1065,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     homeQueries.reset();
     spendingQueries.reset();
     assistantsData.reset();
+    profileData.reset();
     groupQueries.reset();
     expenseQueries.reset();
     activityQueries.reset();
@@ -1605,6 +1614,16 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     online: () => !snapshot.offline.active && onlineManager.isOnline(),
     state: () => snapshot.assistants,
     show: (assistants) => publish({ ...snapshot, assistants }),
+  });
+  /** Account → Your profile (#1306): read and saved online only, nothing kept on the phone. */
+  const profileData = createProfile({
+    request: (path, owner, options) => request(path, owner, options),
+    generation: () => generation,
+    current: (owner) => current(owner),
+    online: () => !snapshot.offline.active && onlineManager.isOnline(),
+    state: () => snapshot.profile,
+    show: (profile) => publish({ ...snapshot, profile }),
+    saved: (profile, owner) => profileSaved(profile, owner),
   });
   /** A Group's own view: the Group, its Expenses and its Balances (ADR 0006, M1-1, #219). */
   const groupQueries = createGroupQueries({
@@ -6389,9 +6408,35 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     else await readFinancial('balances');
   };
 
-  const startCreate = () => {
+  /** Settles once the preferred currency was read, or couldn't be. */
+  const startCreate = async () => {
     if (snapshot.auth.status !== 'authenticated') return;
+    const owner = generation;
     navigate({ screen: 'create' });
+    // A new Group starts in the member's preferred currency, as on the web (#1306): as last known
+    // at once, then as the server says it, while the member hasn't chosen one.
+    startPreferredCurrency(profileData.knownPreferredCurrency());
+    return profileData.preferredCurrency(owner).then((code) => {
+      if (current(owner) && route.screen === 'create') startPreferredCurrency(code);
+    });
+  };
+  /** The preferred currency in a Group form nothing was entered in yet, nor sent. */
+  const startPreferredCurrency = (code: string | null) => {
+    const { creation } = snapshot;
+    const { draft } = creation;
+    if (
+      !code ||
+      code === draft.defaultCurrency ||
+      creation.currencyChosen ||
+      creation.status !== 'editing' ||
+      creation.attempt !== null ||
+      draft.extraCurrencies.length
+    )
+      return;
+    publish({
+      ...snapshot,
+      creation: { ...creation, draft: { ...draft, defaultCurrency: code } },
+    });
   };
 
   const openSettings = () => {
@@ -6408,6 +6453,51 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     assistantsData.dismiss();
     navigate({ screen: 'assistants' });
     void assistantsData.read();
+  };
+  /** Account → Your profile (#1306): read from the server, so it needs a connection. */
+  const openProfile = () => {
+    if (
+      route.screen !== 'settings' ||
+      snapshot.auth.status !== 'authenticated' ||
+      snapshot.offline.active ||
+      !onlineManager.isOnline()
+    )
+      return;
+    navigate({ screen: 'profile' });
+    void profileData.open();
+  };
+  /** Your profile's Discard: the changes go, and Settings shows. Not while saving. */
+  const discardProfile = () => {
+    if (route.screen !== 'profile' || snapshot.profile.status === 'saving') return;
+    profileData.close();
+    navigate({ screen: 'settings' });
+  };
+  const saveProfile = async () => {
+    if (route.screen !== 'profile') return false;
+    return profileData.save();
+  };
+  /**
+   * A Save the server took (#1306): Settings shows its answer at once, every read that shows the
+   * member's name is read again when next shown, and the session is read again, so the name
+   * everywhere is the server's. A session read that can't land leaves the answer shown.
+   */
+  const profileSaved = async (profile: Profile, owner: number) => {
+    if (!current(owner)) return;
+    const user = snapshot.auth.user;
+    if (route.screen === 'profile') navigate({ screen: 'settings' });
+    if (user && snapshot.auth.status === 'authenticated' && user.name !== profile.name)
+      publish({ ...snapshot, auth: { ...snapshot.auth, user: { ...user, name: profile.name } } });
+    // Members, Expenses, Balances, Activity and Home name the member as the server reads them.
+    invalidateReads('groups', 'home', 'group', 'balances', 'ledger');
+    try {
+      const session = parseSession(await request('/api/auth/get-session', owner));
+      if (!current(owner) || !session || session.user.id !== snapshot.auth.user?.id) return;
+      if (snapshot.auth.status === 'authenticated')
+        publish({ ...snapshot, auth: { ...snapshot.auth, user: session.user } });
+      await saveVerifiedIdentity(session, owner);
+    } catch {
+      // The save stands; the next session check reads the name again.
+    }
   };
 
   /**
@@ -7719,6 +7809,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       creation: {
         ...creation,
         draft,
+        ...(patch.defaultCurrency !== undefined ? { currencyChosen: true } : {}),
         // An edit answers the previous correction; field errors stay beside their fields.
         status: 'editing',
         message: null,
@@ -8060,6 +8151,11 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
         // Edit Group details closes first, and asks before unsaved edits go (#1305).
         if (snapshot.groupEdit.status !== 'closed') return closeGroupEdit();
         return snapshot.leave.status === 'closed' ? closeMembers() : cancelLeaveGroup();
+      case 'profile':
+        // Unsaved changes ask first; nothing closes while saving (#1306).
+        if (profileData.back() === 'stay') return;
+        profileData.close();
+        return navigate({ screen: 'settings' });
       case 'assistants':
         // Its Disconnect sheet closes first, and holds while disconnecting.
         if (snapshot.assistants.confirming) return assistantsData.cancel();
@@ -8322,7 +8418,9 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       }
       return spendingQueries.refresh(route.month);
     }
-    if (['create', 'invite', 'settings', 'settlement', 'members'].includes(snapshot.screen)) {
+    if (
+      ['create', 'invite', 'settings', 'profile', 'settlement', 'members'].includes(snapshot.screen)
+    ) {
       const owner = generation,
         view = route,
         screen = snapshot.screen;
@@ -9444,7 +9542,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     }
     // To review is Home's first card. Returning Home exposes it without a new screen.
     if (target === 'create-group') {
-      startCreate();
+      void startCreate();
       return;
     }
     await showHome();
@@ -9592,6 +9690,13 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     retryNotifications: notifications.retry,
     openNotificationSettings: notifications.openSettings,
     openAssistants,
+    openProfile,
+    retryProfile: () => (route.screen === 'profile' ? profileData.read() : Promise.resolve()),
+    editProfile: (patch: Partial<ProfileDraft>) => profileData.edit(patch),
+    saveProfile,
+    keepEditingProfile: () => profileData.keepEditing(),
+    discardProfile,
+    dismissProfileSnackbar: () => profileData.dismiss(),
     /**
      * Who To review's words name (#1292): the Connected assistants read online, or this phone's
      * Saved copy of them offline, with no request.

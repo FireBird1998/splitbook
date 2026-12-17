@@ -1040,7 +1040,7 @@ const HomeScreen = memo(function HomeScreen() {
           newGroupLabel={state.creation.draft.name ? 'Continue Group form' : 'New Group'}
           offline={state.offline.active}
           disabled={checking}
-          onNewGroup={controller.startCreate}
+          onNewGroup={() => void controller.startCreate()}
           onOpen={openGroup}
           onRetry={refresh}
         />

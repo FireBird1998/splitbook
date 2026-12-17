@@ -381,7 +381,7 @@ describe('cold start (#127 decision): the saved Home while the session is checke
       restarted.refresh('foreground'),
       restarted.refreshHome(),
     ]);
-    restarted.startCreate();
+    await restarted.startCreate();
     restarted.openSettings();
     expect(f.requests).toEqual([]);
     expect(restarted.getSnapshot()).toMatchObject({
@@ -844,7 +844,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
     const signingIn = controller.signIn('alex');
     await list.reached;
     expect(refreshFeedback(controller.getSnapshot())).toMatchObject({ progress: 'Loading Home' });
-    controller.startCreate();
+    await controller.startCreate();
     expect(controller.getSnapshot().screen).toBe('create');
     list.release();
     await signingIn;
@@ -1081,7 +1081,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
     const figures = f.hold('/api/user/balances');
     const signingIn = controller.signIn('alex');
     await Promise.all([list.reached, figures.reached]);
-    controller.startCreate();
+    await controller.startCreate();
     const back = controller.back();
     list.release();
     await vi.waitFor(() => expect(controller.getSnapshot().groups.status).toBe('ready'));
@@ -1250,7 +1250,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
     const pulling = controller.refresh('pull');
     await trim.reached;
     // Alex opens New Group; meanwhile Lisbon Offsite refuses Alex, so the list's answer is dropped.
-    controller.startCreate();
+    await controller.startCreate();
     f.state.removed = lisbon;
     opened.release(json({}, 403));
     await vi.waitFor(() =>
@@ -1310,7 +1310,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
       const list = f.hold('/api/groups');
       const pulling = controller.refresh('pull');
       await list.reached;
-      if (screen === 'create') controller.startCreate();
+      if (screen === 'create') await controller.startCreate();
       else await controller.openInvitation('https://wrong-origin.test/invalid');
       expect(controller.getSnapshot().screen).toBe(screen);
       list.release(new Error('Network request failed'));
@@ -1408,7 +1408,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
     const list = f.hold('/api/groups');
     const pulling = controller.refresh('pull');
     await list.reached;
-    controller.startCreate();
+    await controller.startCreate();
     controller.updateCreation({ name: 'Cabin Weekend' });
     await controller.createGroup();
     expect(controller.getSnapshot()).toMatchObject({
@@ -1435,7 +1435,7 @@ describe('Home after navigating while the Groups list loads (#190)', () => {
     const f = fixture();
     const controller = f.create();
     await controller.signIn('alex');
-    controller.startCreate();
+    await controller.startCreate();
     controller.updateCreation({ name: 'Cabin Weekend' });
     // The list read after the create (#283) waits, so no list lists the new Group yet. Its
     // Balances, its last read before that list, are held first, to know when the list is next.
@@ -1498,7 +1498,7 @@ describe('a new Group opens ready (#189)', () => {
     const f = fixture();
     const controller = f.create();
     await controller.signIn('alex');
-    controller.startCreate();
+    await controller.startCreate();
     controller.updateCreation({ name: 'Cabin Weekend' });
     const sent = sentFrom(f);
     await controller.createGroup();
@@ -1546,7 +1546,7 @@ describe('a new Group opens ready (#189)', () => {
     await controller.openGroup(maple);
     await controller.selectMonth(shiftMonthKey(month, -1));
     await controller.back();
-    controller.startCreate();
+    await controller.startCreate();
     controller.updateCreation({ name: 'Flat 4B', category: 'home' });
     const start = f.calls.length;
     await controller.createGroup();
@@ -1577,7 +1577,7 @@ describe('a new Group opens ready (#189)', () => {
     f.expectUnanswered('GET', '/api/auth/mcp/connections');
     const controller = f.create();
     await controller.signIn('alex');
-    controller.startCreate();
+    await controller.startCreate();
     controller.updateCreation({ name: 'Cabin Weekend' });
     const reply = f.hold('/api/groups');
     const creating = controller.createGroup();

@@ -331,6 +331,8 @@ export type Route =
   | { screen: 'settings' }
   /** Account → Connected assistants, over Settings (#622). */
   | { screen: 'assistants' }
+  /** Account → Your profile, over Settings (#1306). */
+  | { screen: 'profile' }
   | SpendingRoute;
 
 /**
@@ -479,6 +481,8 @@ export interface GroupCreation {
    * Sending the same details again reuses it, also after a restart.
    */
   attempt: { key: string; body: string } | null;
+  /** The member chose the main currency: a preferred currency read later never replaces it. */
+  currencyChosen?: boolean;
 }
 
 export interface InvitationPreview {
@@ -572,6 +576,8 @@ export interface MobileSnapshot {
   notificationOpening: import('./notification-alerts').NotificationOpening;
   /** Account → Connected assistants (#622): its list, Saved copy and Disconnect. */
   assistants: AssistantsState;
+  /** Account → Your profile (#1306): its read, draft and Save. */
+  profile: import('./profile').ProfileState;
   /** Spending by day (#1274): the switch, and this Month's saved read. */
   spending: SpendingState;
   tagManager: TagManagerState;
