@@ -54,7 +54,7 @@ const text = (node: ReactTestInstance) =>
     .findAll((n) => isHost(n, 'Text'))
     .flatMap((n) => n.children.filter((c): c is string => typeof c === 'string'))
     .join('')
-    .replace(/ /g, ' ');
+    .replace(/\u00a0/g, ' ');
 /** A sheet, a Modal, by its title. */
 const modal = (root: ReactTestInstance, title: string) =>
   one(root.findAll((node) => isHost(node, 'Modal') && text(node).startsWith(title)));
@@ -121,7 +121,7 @@ describe('The Invite sheet', () => {
     expect(invite.onClose).toHaveBeenCalledOnce();
     // TalkBack hears each option's line with it.
     expect(control(options, 'Share invite link').props.accessibilityLabel).toBe(
-      'Share invite link, Anyone with the link can join · expires 22 Dec',
+      'Share invite link, Anyone with the link can join\u00a0· expires 22\u00a0Dec',
     );
   });
 
@@ -138,7 +138,7 @@ describe('The Invite sheet', () => {
       shareLinkMeta(
         { link: { ...link, expiresAt: new Date('2027-01-02T12:00:00Z') }, linkKnown: true },
         now,
-      ).replace(/ /g, ' '),
+      ).replace(/\u00a0/g, ' '),
     ).toBe('Anyone with the link can join · expires 2 Jan 2027');
   });
 
@@ -319,11 +319,11 @@ describe.each(['light', 'dark'] as const)(
     ];
     it.each(
       largeTextWindows.flatMap((size) =>
-        states.map(([name, state, offline]) => ({ ...size, name, state, offline })),
+        states.map(([name, state, offline]) => ({ size, name, state, offline })),
       ),
     )(
-      'reads $name in full, $width dp at $fontScale× text',
-      ({ name: _name, state, offline, ...size }) => {
+      'reads $name in full, $size.width dp at $size.fontScale× text',
+      ({ size, state, offline }) => {
         setWindow(size);
         act(() => {
           renderer = create(

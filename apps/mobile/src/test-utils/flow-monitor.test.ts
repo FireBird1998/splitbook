@@ -44,6 +44,32 @@ function publisher() {
 }
 
 describe('the public flow monitor', () => {
+  // #1307: the Invite sheet is its own flow; each write only through the command that sends it.
+  it('checks the Invite flow: declared steps, and each write only through its command', () => {
+    const { controller, publish } = publisher();
+    const check = monitorFlows(controller);
+    const invite = controller.getSnapshot().invite;
+    const to = (status: typeof invite.status) =>
+      publish({ ...controller.getSnapshot(), invite: { ...invite, status } });
+    to('open');
+    to('email');
+    to('sending');
+    to('email');
+    to('confirm');
+    to('open');
+    to('confirm');
+    to('renewing');
+    to('open');
+    expect(() => check.assertValid()).toThrow(
+      [
+        'invite: sending without sendInvitation',
+        'invite: undeclared email → confirm',
+        'invite: renewing without makeNewInviteLink',
+        'invite: undeclared renewing → open',
+      ].join('\n'),
+    );
+    check.stop();
+  });
   // #1305: Edit Group details is its own flow, saved only by the command that saves it.
   it('checks the Group edit flow: declared steps, and saving only through its command', () => {
     const { controller, publish } = publisher();

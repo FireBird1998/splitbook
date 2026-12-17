@@ -1409,6 +1409,28 @@ describe('App Members and Group details', () => {
     expect(app.text()).toContain('Members and details');
   });
 
+  it('opens the Invite sheet from the Group’s top bar too, and Back closes it (#1307)', async () => {
+    const { Share } = await import('react-native');
+    const app = await renderApp();
+    const inviteUrl = 'http://localhost:4138/join/deadbeef';
+    app.use((path) =>
+      path === `/api/groups/${groupId}/invite-link`
+        ? json({
+            data: { inviteCode: 'deadbeef', inviteUrl, expiresAt: '2030-01-01T00:00:00.000Z' },
+            status: 200,
+          })
+        : undefined,
+    );
+    await app.press('Open Maple House');
+    const shares = vi.mocked(Share.share).mock.calls.length;
+    await app.press('Invite people');
+    expect(app.controller.getSnapshot().invite).toMatchObject({ status: 'open', screen: 'group' });
+    expect(vi.mocked(Share.share).mock.calls.length).toBe(shares);
+    await settle(Promise.resolve(app.controller.back()));
+    expect(app.controller.getSnapshot().invite.status).toBe('closed');
+    expect(app.controller.getSnapshot().screen).toBe('group');
+  });
+
   it('stops showing the Group and its members once a foreground read is refused', async () => {
     const app = await renderApp();
     await app.press('Open Maple House');
