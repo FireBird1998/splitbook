@@ -1743,6 +1743,7 @@ function MembersScreen() {
       memberRole,
       memberRemoval,
       stepDown,
+      groupEdit,
       toReview,
     }) => ({
       auth,
@@ -1754,6 +1755,7 @@ function MembersScreen() {
       memberRole,
       memberRemoval,
       stepDown,
+      groupEdit,
       toReview,
     }),
     sameSelection,
@@ -1805,6 +1807,17 @@ function MembersScreen() {
         onReview: controller.reviewStepDown,
         onConfirm: () => void controller.stepDown(),
         onCancel: controller.cancelStepDown,
+      }}
+      edit={{
+        state: state.groupEdit,
+        offline: state.offline.active,
+        onOpen: controller.openGroupEdit,
+        onChange: controller.changeGroupEdit,
+        onSave: () => void controller.saveGroupEdit(),
+        onClose: controller.closeGroupEdit,
+        onKeepEditing: controller.keepEditingGroup,
+        onDiscard: controller.discardGroupEdit,
+        onDismissDone: controller.dismissGroupEditDone,
       }}
       notice={<OfflineNotice state={state.offline} onRetry={() => void controller.refresh()} />}
       unavailable={state.detail.message}

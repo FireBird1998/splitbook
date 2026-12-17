@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ScrollView, View } from 'react-native';
 import { getGroupTheme } from '@splitbook/shared/group-themes';
-import type { GroupCategory, MemberRole } from '@splitbook/shared/types';
+import type { MemberRole } from '@splitbook/shared/types';
 import { isGroupAdmin, otherAdmins, removalSendable } from '../data/member-roles';
 import { joinGroupNames } from './review-run-copy';
 import { firstName } from '@splitbook/shared/cross-currency-payment';
@@ -29,17 +29,12 @@ import {
   useTextColumn,
 } from './compact';
 import { useDismissAfter } from './group-snackbar';
-import { Icon, type IconName } from './primitives';
+import { Icon } from './primitives';
+import { GroupEditScreen, groupEditNeedsConnection, themeIcons } from './group-edit';
+import { spellDayKey } from './day-format';
+import type { GroupEditFields, GroupEditState } from '../data/group-edit';
 import { fonts, useTheme } from './theme';
 import { SEPARATOR, counted } from '@splitbook/shared/separator';
-
-const themeIcons: Record<GroupCategory, IconName> = {
-  trip: 'airplane-outline',
-  home: 'home-outline',
-  couple: 'heart-outline',
-  work: 'briefcase-outline',
-  other: 'layers-outline',
-};
 
 const inviteNeedsConnection = 'Inviting needs a connection.';
 export const leaveNeedsConnection = 'Leaving a Group needs a connection.';
@@ -87,6 +82,20 @@ export interface StepDownActions {
   onReview: () => void;
   onConfirm: () => void;
   onCancel: () => void;
+}
+
+/** Edit Group details (#1305): the edit screen's state and what each of its controls does. */
+export interface GroupEditActions {
+  state: GroupEditState;
+  offline: boolean;
+  /** Edit on the Details header: opens the edit screen. */
+  onOpen: () => void;
+  onChange: (change: Partial<GroupEditFields>) => void;
+  onSave: () => void;
+  onClose: () => void;
+  onKeepEditing: () => void;
+  onDiscard: () => void;
+  onDismissDone: () => void;
 }
 
 /** Leave Group: the sheet's state and what each of its buttons does. */
@@ -149,7 +158,22 @@ function DetailRow({
   );
 }
 
-/** The Group's Theme, currency, Month lens (Households only) and description. */
+/** A Group's stored day, at midnight UTC, as its key. */
+const dayKey = (date: Date) => date.toISOString().slice(0, 10);
+
+/** A Trip's dates as Details shows them: "12 – 16 Dec 2026", "28 Dec 2026 – 3 Jan 2027". */
+export function tripDatesText(start: Date | null, end: Date | null) {
+  if (!start) return end ? `Ends ${spellDayKey(dayKey(end), { year: true })}` : null;
+  const from = dayKey(start);
+  if (!end) return `From ${spellDayKey(from, { year: true })}`;
+  const to = dayKey(end);
+  if (from === to) return spellDayKey(from, { year: true });
+  if (from.slice(0, 7) === to.slice(0, 7))
+    return `${Number(from.slice(8))} – ${spellDayKey(to, { year: true })}`;
+  return `${spellDayKey(from, { year: from.slice(0, 4) !== to.slice(0, 4) })} – ${spellDayKey(to, { year: true })}`;
+}
+
+/** The Group's Theme, currency, Month lens (Households only), Trip dates and description. */
 function GroupDetails({ group }: { group: MobileGroup }) {
   const theme = useTheme();
   const groupTheme = getGroupTheme(group.category);
@@ -168,6 +192,16 @@ function GroupDetails({ group }: { group: MobileGroup }) {
           <Divider />
           <DetailRow label="Expenses shown by" value="Month">
             <CompactText>Month</CompactText>
+          </DetailRow>
+        </>
+      ) : null}
+      {groupTheme.dates === 'bounded' && tripDatesText(group.startDate, group.endDate) ? (
+        <>
+          <Divider />
+          <DetailRow label="Dates" value={tripDatesText(group.startDate, group.endDate)!}>
+            <CompactText style={{ flexShrink: 1, textAlign: 'right' }}>
+              {tripDatesText(group.startDate, group.endDate)}
+            </CompactText>
           </DetailRow>
         </>
       ) : null}
@@ -607,6 +641,7 @@ export function GroupMembers({
   roles,
   removal,
   stepDown,
+  edit,
   notice,
   unavailable,
 }: {
@@ -619,6 +654,8 @@ export function GroupMembers({
   roles: MemberRoleActions;
   removal: MemberRemovalActions;
   stepDown: StepDownActions;
+  /** Edit Group details (#1305); without it Details offers no Edit. */
+  edit?: GroupEditActions;
   /** Shown above the details, e.g. the offline notice. */
   notice?: ReactNode;
   unavailable?: string | null;
@@ -668,7 +705,29 @@ export function GroupMembers({
           <Banner tone="error" message={unavailable ?? 'This Group isn’t available.'} />
         ) : (
           <>
+            <SectionHeader
+              title="Details"
+              trailing={
+                isAdmin && edit ? (
+                  <CompactButton
+                    label="Edit"
+                    icon="pencil-outline"
+                    variant="tonal"
+                    dense
+                    accessibilityLabel="Edit Group details"
+                    disabled={edit.offline}
+                    hint={edit.offline ? groupEditNeedsConnection : undefined}
+                    onPress={edit.onOpen}
+                  />
+                ) : undefined
+              }
+            />
             <GroupDetails group={group} />
+            {isAdmin && edit?.offline ? (
+              <CompactText variant="small" tone="secondary">
+                {groupEditNeedsConnection}
+              </CompactText>
+            ) : null}
             <SectionHeader
               title={`Members${SEPARATOR}${group.members.length}`}
               trailing={
@@ -777,6 +836,20 @@ export function GroupMembers({
       {group ? <RemoveMemberSheet group={group} removal={removal} /> : null}
       {roles.state.done ? (
         <DoneNote message={roles.state.done} onDismiss={roles.onDismissDone} />
+      ) : edit?.state.done ? (
+        <DoneNote message={edit.state.done} onDismiss={edit.onDismissDone} />
+      ) : null}
+      {group && edit ? (
+        <GroupEditScreen
+          groupName={group.name}
+          state={edit.state}
+          offline={edit.offline}
+          onChange={edit.onChange}
+          onSave={edit.onSave}
+          onClose={edit.onClose}
+          onKeepEditing={edit.onKeepEditing}
+          onDiscard={edit.onDiscard}
+        />
       ) : null}
     </View>
   );

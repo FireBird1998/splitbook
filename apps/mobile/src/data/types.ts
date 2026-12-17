@@ -643,6 +643,8 @@ export interface MobileSnapshot {
   memberRemoval: MemberRemovalState;
   /** Step down to member, a sheet over Members and Group details. */
   stepDown: StepDownState;
+  /** Edit Group details, a screen over Members and Group details (#1305), and its Snackbar. */
+  groupEdit: import('./group-edit').GroupEditState;
   settlement: SettlementState;
   /** The current Group's unconfirmed payment, kept for an explicit retry from Balances. */
   pendingPayment: PendingPayment | null;

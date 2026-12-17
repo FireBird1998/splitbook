@@ -20,8 +20,17 @@ const alex = person(alexId, 'Alex Rivera', 'alex'),
   priya = person(priyaId, 'Priya Shah', 'priya');
 export type Role = 'admin' | 'member';
 
+/** The Group's own details a fixture may start from, such as a Trip with its dates (#1305). */
+export interface GroupDetails {
+  name?: string;
+  category?: string;
+  description?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+}
+
 /** Maple House with these members and roles; Alex's phone open on it, not yet signed in. */
-export function membersFixture(roles: Record<string, Role>) {
+export function membersFixture(roles: Record<string, Role>, details: GroupDetails = {}) {
   const people = [alex, sam, priya].filter(({ id }) => roles[id]);
   const group = {
     _id: groupId,
@@ -29,6 +38,7 @@ export function membersFixture(roles: Record<string, Role>) {
     createdBy: alexId,
     category: 'home',
     defaultCurrency: 'INR',
+    ...details,
     members: people.map(({ id, ...user }) => ({
       user: { ...user, _id: id },
       role: roles[id],
@@ -61,8 +71,30 @@ export function membersFixture(roles: Record<string, Role>) {
   };
   const memberRoute = new RegExp(`^/api/groups/${groupId}/members/([a-f\\d]{24})$`);
   let roleAnswer: ((userId: string, role: Role) => Response | undefined) | null = null,
-    removalAnswer: ((userId: string) => Response | undefined) | null = null;
-  const roleBodies: unknown[] = [];
+    removalAnswer: ((userId: string) => Response | undefined) | null = null,
+    groupAnswer: ((body: Record<string, unknown>) => Response | undefined) | null = null;
+  const roleBodies: unknown[] = [],
+    groupBodies: Record<string, unknown>[] = [];
+  /** The server's Group settings write (#1305): admins only, the fields sent, the Group back. */
+  const updateGroup = (body: Record<string, unknown>) => {
+    for (const [key, value] of Object.entries(body))
+      (group as unknown as Record<string, unknown>)[key] =
+        (key === 'startDate' || key === 'endDate') && typeof value === 'string'
+          ? new Date(value).toISOString()
+          : value;
+    (group as unknown as Record<string, unknown>).updatedAt = new Date(now + 60_000).toISOString();
+  };
+  backend.reply('PATCH', `/api/groups/${groupId}`, (request) => {
+    const body = (request.body ?? {}) as Record<string, unknown>;
+    groupBodies.push(body);
+    const special = groupAnswer?.(body);
+    if (special) return special;
+    const self = group.members.find(({ user }) => user._id === alexId);
+    if (self?.role !== 'admin')
+      return Response.json({ error: 'Forbidden', code: 'FORBIDDEN', status: 403 }, { status: 403 });
+    updateGroup(body);
+    return Response.json({ data: group, status: 200 });
+  });
   backend.reply('PATCH', '*', ({ url, body }) => {
     const match = memberRoute.exec(url.pathname);
     if (!match) return undefined;
@@ -100,11 +132,18 @@ export function membersFixture(roles: Record<string, Role>) {
     controller,
     backend,
     roleBodies,
+    groupBodies,
+    updateGroup,
+    group,
     setRole,
     removeMember,
     /** How the server answers the next role changes; undefined lets it make the change. */
     answerRole: (respond: (userId: string, role: Role) => Response | undefined) => {
       roleAnswer = respond;
+    },
+    /** How the server answers the next Group settings writes; undefined lets it make them. */
+    answerGroup: (respond: (body: Record<string, unknown>) => Response | undefined) => {
+      groupAnswer = respond;
     },
     /** How the server answers the next removals; undefined lets it remove them. */
     answerRemoval: (respond: (userId: string) => Response | undefined) => {
@@ -123,8 +162,8 @@ export function membersFixture(roles: Record<string, Role>) {
 export type MembersFixture = ReturnType<typeof membersFixture>;
 
 /** Signed in as Alex, on Maple House's Members and Group details. */
-export async function onMembersPage(roles: Record<string, Role>) {
-  const f = membersFixture(roles);
+export async function onMembersPage(roles: Record<string, Role>, details: GroupDetails = {}) {
+  const f = membersFixture(roles, details);
   await f.controller.signIn('alex');
   await f.controller.openGroup(groupId);
   f.controller.openMembers();

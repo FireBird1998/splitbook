@@ -11,6 +11,7 @@ import {
   notificationTransitions,
   notificationOpeningTransitions,
   headerSettingsTransitions,
+  groupEditTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -23,6 +24,7 @@ const tables = {
   stepDown: stepDownTransitions,
   notifications: notificationTransitions,
   notificationOpening: notificationOpeningTransitions,
+  groupEdit: groupEditTransitions,
 };
 const monitored = new Set<ReturnType<typeof monitorFlows>>();
 
@@ -84,6 +86,15 @@ export function monitorFlows(controller: MobileController) {
       stepDowns--;
     }
   };
+  const saveGroupEdit = controller.saveGroupEdit;
+  controller.saveGroupEdit = async () => {
+    saves++;
+    try {
+      return await saveGroupEdit();
+    } finally {
+      saves--;
+    }
+  };
   const saveHeader = controller.saveHeader;
   controller.saveHeader = async () => {
     saves++;
@@ -105,6 +116,7 @@ export function monitorFlows(controller: MobileController) {
       'stepDown',
       'notifications',
       'notificationOpening',
+      'groupEdit',
     ] as const) {
       const from = previous[flow].status,
         to = next[flow].status;

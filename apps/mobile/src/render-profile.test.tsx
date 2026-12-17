@@ -136,6 +136,7 @@ vi.mock('./ui/financial-views', async (load) => counting.wrap(await load<Module>
 vi.mock('./ui/group-activity', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-balances', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-expenses', async (load) => counting.wrap(await load<Module>()));
+vi.mock('./ui/group-edit', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-members', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-shell', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-snackbar', async (load) => counting.wrap(await load<Module>()));
