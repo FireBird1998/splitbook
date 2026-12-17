@@ -39,12 +39,15 @@ const monthOf = (value: string) =>
  */
 export function DateSheet({
   visible,
+  title = 'Date',
   value,
   locked,
   onChange,
   onDone,
 }: {
   visible: boolean;
+  /** The sheet's title: the date it chooses, such as "Trip starts" (#1305). */
+  title?: string;
   /** The draft's YYYY-MM-DD date. */
   value: string;
   locked: boolean;
@@ -106,7 +109,7 @@ export function DateSheet({
   return (
     <BottomSheet
       visible={visible}
-      title="Date"
+      title={title}
       onDone={onDone}
       footer={
         <CompactText tone="secondary" accessibilityLiveRegion="polite">

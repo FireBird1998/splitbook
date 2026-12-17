@@ -215,6 +215,7 @@ describe('Members and Group details', () => {
     // A section's title keeps a hair space to spare (#639).
     expect(byRole(root, 'header').map(text)).toEqual([
       'Members and details',
+      'Details\u200a',
       'Members\u00a0· 3\u200a',
     ]);
     expect(text(root)).toContain('Maple House');
