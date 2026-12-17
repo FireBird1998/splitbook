@@ -36,11 +36,7 @@ import {
   groupEditShown,
   type GroupEditFields,
 } from './group-edit';
-import {
-  closedCurrencyAdmin,
-  currencyAdminWords,
-  mainCurrencyChoices,
-} from './currency-admin';
+import { closedCurrencyAdmin, currencyAdminWords, mainCurrencyChoices } from './currency-admin';
 import { recurringNames } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';

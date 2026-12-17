@@ -15,7 +15,11 @@ import {
 const groupPath = `/api/groups/${groupId}`;
 const currenciesPath = `${groupPath}/currencies`;
 const removePath = (code: string) => `${currenciesPath}/${code}`;
-const noUse = { expenses: { count: 0, items: [] }, settlements: 0, toReview: { yours: 0, others: 0 } };
+const noUse = {
+  expenses: { count: 0, items: [] },
+  settlements: 0,
+  toReview: { yours: 0, others: 0 },
+};
 
 async function onCurrencies(
   roles: Record<string, Role> = { [alexId]: 'admin', [samId]: 'member' },
@@ -62,9 +66,14 @@ async function onCurrencies(
         `${code} isn’t one of this Group’s extra currencies.`,
       );
     if (server.inUse.has(code))
-      return refusal(409, 'CURRENCY_IN_USE', `${code} can’t be removed while Maple House uses it.`, {
-        use: { ...noUse, settlements: 1 },
-      });
+      return refusal(
+        409,
+        'CURRENCY_IN_USE',
+        `${code} can’t be removed while Maple House uses it.`,
+        {
+          use: { ...noUse, settlements: 1 },
+        },
+      );
     group.alternateCurrencies = group.alternateCurrencies.filter((listed) => listed !== code);
     return Response.json({ data: settings(), status: 200 });
   });
@@ -128,9 +137,7 @@ describe('Removing an Extra currency (#1309)', () => {
     expect(extras(f)).toEqual(['EUR']);
     expect(admin(f)).toMatchObject({ status: 'closed', done: 'JPY removed', groupId });
     const sent = f.sent();
-    expect(sent.filter((call) => !call.startsWith('GET'))).toEqual([
-      `DELETE ${removePath('JPY')}`,
-    ]);
+    expect(sent.filter((call) => !call.startsWith('GET'))).toEqual([`DELETE ${removePath('JPY')}`]);
     // The Group is read again after the answer.
     expect(sent).toContain(`GET ${groupPath}`);
     f.controller.dismissCurrencyAdminDone();

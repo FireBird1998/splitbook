@@ -77,10 +77,7 @@ export const currencyAdminWords = {
  * but the Main currency and the Extra currencies, which the server would refuse.
  */
 export function mainCurrencyChoices(settings: GroupCurrencySettings, search = '') {
-  const listed = [
-    settings.mainCurrency.code,
-    ...settings.extraCurrencies.map(({ code }) => code),
-  ];
+  const listed = [settings.mainCurrency.code, ...settings.extraCurrencies.map(({ code }) => code)];
   const query = search.trim().toLowerCase();
   return CURRENCIES.filter(({ code }) => !listed.includes(code))
     .filter(

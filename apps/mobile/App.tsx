@@ -1171,6 +1171,7 @@ function GroupScreen() {
       currenciesOpenFor: snapshot.currenciesOpenFor,
       groupCurrencies: snapshot.groupCurrencies,
       currencyAdd: snapshot.currencyAdd,
+      currencyAdmin: snapshot.currencyAdmin,
       home: snapshot.home,
       feedback: refreshFeedback(snapshot),
     }),
@@ -1594,9 +1595,23 @@ function GroupScreen() {
           state={state.groupCurrencies}
           offline={state.offline.active}
           adding={state.currencyAdd}
+          // An admin removes an Extra currency and changes the Main currency here (#1309).
+          admin={
+            isGroupAdmin(group, userId)
+              ? {
+                  state: state.currencyAdmin,
+                  onReviewRemove: controller.reviewRemoveCurrency,
+                  onRemove: () => void controller.removeCurrency(),
+                  onOpenMainChange: controller.openMainCurrencyChange,
+                  onChooseMain: controller.chooseMainCurrency,
+                  onBackToMain: controller.backToMainCurrencies,
+                  onChangeMain: () => void controller.changeMainCurrency(),
+                  onClose: controller.closeCurrencyAdmin,
+                  onDismissDone: controller.dismissCurrencyAdminDone,
+                }
+              : undefined
+          }
           onAdd={(currency) => controller.addGroupCurrency(currency)}
-          // Removing one is on the web for now: the Group's settings there.
-          onOpenWeb={() => openGroupSettingsOnWeb(group.id, native.alert)}
           onRetry={() => void controller.openCurrencies(group.id)}
           onClose={() => controller.closeCurrencies()}
         />

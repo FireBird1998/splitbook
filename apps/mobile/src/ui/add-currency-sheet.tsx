@@ -35,11 +35,8 @@ export function AddCurrencySheet({
   onAdd: (currency: string) => void;
   onCancel: () => void;
 }) {
-  const theme = useTheme();
   const [query, setQuery] = useState('');
   const [chosen, setChosen] = useState<string | null>(null);
-  // A drag that starts on a currency never picks it (#665).
-  const tap = useTap();
   const found = addableCurrencies(listed, query);
   const picked = chosen && found.some(({ code }) => code === chosen) ? chosen : null;
   return (
@@ -68,6 +65,55 @@ export function AddCurrencySheet({
       }
     >
       {message ? <Banner tone="error" message={message} /> : null}
+      <CurrencyChoices
+        query={query}
+        onQuery={setQuery}
+        placeholder={`Search ${CURRENCY_CODES.length - listed.length}${NO_BREAK_SPACE}currencies`}
+        found={found}
+        picked={picked}
+        disabled={adding}
+        label="Currencies you can add"
+        empty={`No currency you can add matches “${query.trim()}”.`}
+        onPick={setChosen}
+      />
+      <CompactText variant="caption" tone="secondary">
+        {alreadyListedNote(listed)}
+      </CompactText>
+    </BottomSheet>
+  );
+}
+
+/**
+ * The supported currencies as a search and a list of radios (#722): the Add a currency sheet's,
+ * and the Main currency's (#1309). A drag that starts on a currency never picks it (#665).
+ */
+export function CurrencyChoices({
+  query,
+  onQuery,
+  placeholder,
+  found,
+  picked,
+  disabled,
+  label,
+  empty,
+  onPick,
+}: {
+  query: string;
+  onQuery: (query: string) => void;
+  placeholder: string;
+  found: readonly { code: string; name: string }[];
+  picked: string | null;
+  disabled: boolean;
+  /** The list's name, for the screen reader. */
+  label: string;
+  /** What is said when nothing matches. */
+  empty: string;
+  onPick: (code: string) => void;
+}) {
+  const theme = useTheme();
+  const tap = useTap();
+  return (
+    <>
       <View
         style={{
           minHeight: touch.min,
@@ -86,11 +132,11 @@ export function AddCurrencySheet({
           autoCorrect={false}
           autoCapitalize="none"
           returnKeyType="search"
-          placeholder={`Search ${CURRENCY_CODES.length - listed.length}${NO_BREAK_SPACE}currencies`}
+          placeholder={placeholder}
           placeholderTextColor={theme.textMuted}
           selectionColor={theme.brand.main}
           accessibilityLabel="Search currencies"
-          onChangeText={setQuery}
+          onChangeText={onQuery}
           style={{
             flex: 1,
             minHeight: touch.min,
@@ -104,7 +150,7 @@ export function AddCurrencySheet({
       {found.length ? (
         <View
           accessibilityRole="radiogroup"
-          accessibilityLabel="Currencies you can add"
+          accessibilityLabel={label}
           style={{ marginHorizontal: -20, gap: 4 }}
         >
           {found.map(({ code, name }) => {
@@ -114,9 +160,9 @@ export function AddCurrencySheet({
                 key={code}
                 accessibilityRole="radio"
                 accessibilityLabel={`${code}, ${name}`}
-                accessibilityState={{ checked: selected, disabled: adding }}
-                disabled={adding}
-                {...tap.on(() => !adding && setChosen(code))}
+                accessibilityState={{ checked: selected, disabled }}
+                disabled={disabled}
+                {...tap.on(() => !disabled && onPick(code))}
                 style={({ pressed }) => ({
                   minHeight: touch.min,
                   flexDirection: 'row',
@@ -148,13 +194,8 @@ export function AddCurrencySheet({
           })}
         </View>
       ) : (
-        <CompactText tone="secondary">
-          No currency you can add matches “{query.trim()}”.
-        </CompactText>
+        <CompactText tone="secondary">{empty}</CompactText>
       )}
-      <CompactText variant="caption" tone="secondary">
-        {alreadyListedNote(listed)}
-      </CompactText>
-    </BottomSheet>
+    </>
   );
 }
