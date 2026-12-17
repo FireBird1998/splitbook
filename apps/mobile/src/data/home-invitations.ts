@@ -79,7 +79,8 @@ export const invitationWords = {
   /** The read after a lost reply still lists it: it wasn't answered. */
   joinNotSent: (group: string) =>
     `The connection dropped, so you haven’t joined ${group}. Nothing was sent again.`,
-  declineNotSent: 'The connection dropped, so the invitation wasn’t declined. Nothing was sent again.',
+  declineNotSent:
+    'The connection dropped, so the invitation wasn’t declined. Nothing was sent again.',
   /** No read after a lost reply: it may have been answered. */
   joinUnknown: (product: string, group: string) =>
     `The connection dropped before ${product} answered, so you may have joined ${group}. Nothing was sent again. Refresh Home to check.`,
@@ -291,7 +292,8 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
         notice: null,
         done: {
           kind,
-          message: kind === 'joined' ? invitationWords.joined(group.name) : invitationWords.declined,
+          message:
+            kind === 'joined' ? invitationWords.joined(group.name) : invitationWords.declined,
           groupId: kind === 'joined' ? group.id : null,
         },
       });

@@ -654,7 +654,11 @@ export function fakeSplitbook() {
         }
         if (invitation.status !== 'pending')
           return Response.json(
-            { error: 'Invitation is no longer pending', code: 'INVITATION_NOT_PENDING', status: 400 },
+            {
+              error: 'Invitation is no longer pending',
+              code: 'INVITATION_NOT_PENDING',
+              status: 400,
+            },
             { status: 400 },
           );
         if (Date.parse(invitation.expiresAt) < Date.now()) {

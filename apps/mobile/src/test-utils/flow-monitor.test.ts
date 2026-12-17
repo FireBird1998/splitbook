@@ -44,6 +44,25 @@ function publisher() {
 }
 
 describe('the public flow monitor', () => {
+  // #1308: answering a Home invitation is its own flow, sent only by Join or Decline.
+  it('checks the invitation answers: declared steps, and each only through its command', () => {
+    const { controller, publish } = publisher();
+    const check = monitorFlows(controller);
+    const invitations = controller.getSnapshot().homeInvitations;
+    const to = (status: typeof invitations.status) =>
+      publish({ ...controller.getSnapshot(), homeInvitations: { ...invitations, status } });
+    to('joining');
+    to('declining');
+    to('idle');
+    expect(() => check.assertValid()).toThrow(
+      [
+        'homeInvitations: joining without answerInvitation',
+        'homeInvitations: undeclared joining → declining',
+        'homeInvitations: declining without answerInvitation',
+      ].join('\n'),
+    );
+    check.stop();
+  });
   // #1307: the Invite sheet is its own flow; each write only through the command that sends it.
   it('checks the Invite flow: declared steps, and each write only through its command', () => {
     const { controller, publish } = publisher();
