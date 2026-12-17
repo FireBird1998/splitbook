@@ -369,6 +369,8 @@ function backend({
         '/api/auth/sign-out',
         '/api/groups',
         '/api/user/balances',
+        // Home's invitations (#1308): none pending.
+        '/api/invitations',
       ].includes(path)
     )
       return undefined;

@@ -224,6 +224,34 @@ export function recordedBatch(
   };
 }
 
+/** An email invitation as the server keeps it (#1308): its Group and inviter are populated. */
+export interface WireInvitation {
+  _id: string;
+  group: string;
+  invitedBy: { _id: string; name: string; email: string; image: string | null };
+  invitedEmail: string;
+  status: 'pending' | 'accepted' | 'declined' | 'expired';
+  expiresAt: string;
+  createdAt: string;
+}
+/** A pending invitation to `group`, from Sam unless said otherwise (#1308). */
+export function invitationFixture(
+  group: string,
+  invitedEmail: string,
+  overrides: Partial<WireInvitation> = {},
+): WireInvitation {
+  return {
+    _id: 'd00000000000000000000001',
+    group,
+    invitedBy: { _id: demoPeople.sam.id, ...demoPeople.sam, image: null },
+    invitedEmail,
+    status: 'pending',
+    expiresAt: '2030-01-01T00:00:00.000Z',
+    createdAt: iso,
+    ...overrides,
+  };
+}
+
 interface FakeRequest {
   url: URL;
   method: string;
@@ -266,6 +294,9 @@ export function fakeSplitbook() {
     /** Each account's preferred currency (#1306); unset reads as the server's default, INR. */
     preferredCurrency: {} as Record<string, string>,
     home: { buckets: [] } as { buckets: unknown[]; groups?: unknown[] },
+    /** Email invitations (#1308); their Groups are in `invitedGroups` until joined. */
+    invitations: [] as WireInvitation[],
+    invitedGroups: [] as WireGroup[],
     balances: { [group._id]: { byCurrency: [] } } as Record<string, unknown>,
     expenses: { [group._id]: expensePage() } as Record<string, unknown>,
     expenseRecords: {} as Record<string, Record<string, unknown>>,
@@ -431,6 +462,7 @@ export function fakeSplitbook() {
         '/api/auth/mcp/connections',
         '/api/user/assistant-groups',
         '/api/user/profile',
+        '/api/invitations',
         ...Object.keys(world.pages).map((path) => new URL(path, 'http://local').pathname),
         ...world.groups.flatMap((g) =>
           [
@@ -451,6 +483,7 @@ export function fakeSplitbook() {
         '/api/auth/sign-in/social',
         '/api/auth/sign-out',
         '/api/groups',
+        ...world.invitations.map(({ _id }) => `/api/invitations/${_id}`),
         ...world.groups.flatMap((g) =>
           ['/settlements', '/settlements/batch'].map((suffix) => `/api/groups/${g._id}${suffix}`),
         ),
@@ -575,6 +608,79 @@ export function fakeSplitbook() {
           image: user.image ?? '',
           preferredCurrency: world.preferredCurrency[user.id] ?? 'INR',
         });
+      }
+      if (url.pathname === '/api/invitations') {
+        const groupOf = (id: string) =>
+          [...world.groups, ...world.invitedGroups].find(({ _id }) => _id === id);
+        return answer(
+          world.invitations
+            .filter(
+              (invitation) =>
+                invitation.invitedEmail === user.email.toLowerCase() &&
+                invitation.status === 'pending',
+            )
+            .map((invitation) => {
+              const group = groupOf(invitation.group);
+              return {
+                ...invitation,
+                token: 'secret',
+                group: group
+                  ? {
+                      _id: group._id,
+                      name: group.name,
+                      category: group.category,
+                      members: group.members,
+                    }
+                  : null,
+              };
+            }),
+        );
+      }
+      if (url.pathname.startsWith('/api/invitations/') && method === 'POST') {
+        // As the server answers (`apps/web/src/lib/services/invitation.service.ts`).
+        const invitation = world.invitations.find(
+          ({ _id }) => url.pathname === `/api/invitations/${_id}`,
+        );
+        const notFound = () =>
+          Response.json(
+            { error: 'Invitation not found', code: 'NOT_FOUND', status: 404 },
+            { status: 404 },
+          );
+        if (!invitation || invitation.invitedEmail !== user.email.toLowerCase()) return notFound();
+        const action = (request.body as { action?: string } | undefined)?.action;
+        if (action === 'decline') {
+          invitation.status = 'declined';
+          return answer({ message: 'Invitation declined' });
+        }
+        if (invitation.status !== 'pending')
+          return Response.json(
+            { error: 'Invitation is no longer pending', code: 'INVITATION_NOT_PENDING', status: 400 },
+            { status: 400 },
+          );
+        if (Date.parse(invitation.expiresAt) < Date.now()) {
+          invitation.status = 'expired';
+          return Response.json(
+            { error: 'Invitation has expired', code: 'INVITATION_EXPIRED', status: 410 },
+            { status: 410 },
+          );
+        }
+        invitation.status = 'accepted';
+        const invited = world.invitedGroups.find(({ _id }) => _id === invitation.group);
+        const group = world.groups.find(({ _id }) => _id === invitation.group) ?? invited;
+        if (!group) return notFound();
+        if (invited) {
+          world.invitedGroups = world.invitedGroups.filter((g) => g !== invited);
+          world.groups.push(invited);
+        }
+        if (!group.members.some((m) => m.user._id === user.id))
+          group.members.push({
+            user: { _id: user.id, name: user.name, email: user.email, image: user.image },
+            role: 'member',
+            joinedAt: iso,
+          });
+        const listed = world.groupsByAccount[user.id];
+        if (listed && !listed.includes(group)) listed.push(group);
+        return answer({ message: 'Invitation accepted' });
       }
       if (url.pathname === '/api/auth/mcp/connections' && world.connections !== null)
         return Response.json(world.connections);

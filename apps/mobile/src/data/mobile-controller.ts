@@ -48,6 +48,7 @@ import {
   type InviteLink,
   type InviteState,
 } from './invite';
+import { createHomeInvitations, emptyInvitations, invitationsOffHome } from './home-invitations';
 import { recurringNames, refusalVocabulary } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
@@ -588,6 +589,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
     stepDown: closedStepDown(),
     groupEdit: closedGroupEdit(),
     invite: closedInvite(),
+    homeInvitations: emptyInvitations(),
     settlement: emptySettlement(),
     pendingPayment: null,
     keptDraft: null,
@@ -880,6 +882,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       (next.profile.status !== 'closed' || next.profile.snackbar !== null)
     )
       next = { ...next, profile: closedProfile() };
+    next = invitationsOffHome(next);
     if (next.leave.status !== 'closed' && next.screen !== 'members')
       next = { ...next, leave: closedLeave() };
     // A role change's progress, failure and Snackbar belong to the Members page they were made on.
@@ -1060,6 +1063,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     expenseQueries.bindLater();
     activityQueries.bindLater();
     toReviewQueries.bindLater();
+    homeInvitations.bindLater();
   };
   /**
    * The route's one writer (ADR 0006, M8-2): moves the member to `to` and publishes it, with
@@ -1115,6 +1119,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     unlistedChecks.clear();
     unlistedTail = Promise.resolve();
     toReviewQueries.reset();
+    homeInvitations.reset();
     tagOwners.clear();
     tagFlights.clear();
     unconfirmedTags.clear();
@@ -1841,6 +1846,26 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     },
     lost: (groupId) => lostGroups.has(groupId),
   });
+  /** Home's invitations (#1308): read online while Home shows, answered with Join or Decline. */
+  const homeInvitations = createHomeInvitations({
+    client: queryClient,
+    online: onlineManager,
+    environment: apiBase,
+    snapshot: () => snapshot,
+    publish: (homeInvitations) => publish({ ...snapshot, homeInvitations }),
+    read: (path, signal) => request(path, generation, { signal }),
+    send: (path, body, owner) => request(path, owner, { method: 'POST', body }),
+    generation: () => generation,
+    current,
+    // The Group's reads go, and the Groups list is read again from the server, as after a join.
+    joined: async (groupId, owner) => {
+      if (!current(owner)) return false;
+      gainedGroup(groupId);
+      await homeQueries.listSince(owner);
+      return current(owner) && snapshot.groups.data.some((group) => group.id === groupId);
+    },
+    product: PRODUCT_NAME,
+  });
   const listening = [
     // The internet's return, which the online manager doesn't follow, reaches the screen shown
     // too: a Group's view (#678), its Activity, an Expense record, Members (#681), the Record
@@ -1877,6 +1902,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     listening.forEach((stop) => stop());
     stopSavedUsage();
     toReviewQueries.stop();
+    homeInvitations.stop();
     provenance.stop();
   };
 
@@ -7869,6 +7895,17 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     });
   };
 
+  /** Join or Decline on a Home invitation (#1308): one answer at a time, sent once. */
+  const answerInvitation = (invitationId: string, action: 'accept' | 'decline') =>
+    homeInvitations.answer(invitationId, action);
+  /** The joined Snackbar's Open: the Group the member just joined. */
+  const openJoinedGroup = async () => {
+    const done = snapshot.homeInvitations.done;
+    if (done?.kind !== 'joined' || !done.groupId || snapshot.screen !== 'groups') return;
+    homeInvitations.dismissDone();
+    await openGroup(done.groupId);
+  };
+
   /** The invitation screen, showing `invitation`. */
   const showInvitation = (invitation: MobileSnapshot['invitation']) =>
     navigate({ screen: 'invite' }, { invitation });
@@ -8876,6 +8913,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       homeQueries.settle(generation, { fresh: true }),
       toReviewQueries.refresh(),
       spendingQueries.refresh(),
+      homeInvitations.refresh(),
     ]);
   };
   /** A screen showing none of a Group: its saved copies no longer keep the offline banner. */
@@ -10469,6 +10507,9 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     reviewNewInviteLink,
     makeNewInviteLink,
     dismissInviteDone,
+    answerInvitation,
+    openJoinedGroup,
+    dismissInvitationDone: () => homeInvitations.dismissDone(),
     openInvitation,
     joinInvitation,
     retryInvitation,

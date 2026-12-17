@@ -2,6 +2,7 @@ import type { CurrencyAdminState } from './currency-admin';
 import type { ExpenseEditor } from './expense-draft';
 import type { GroupEditState } from './group-edit';
 import type { InviteState } from './invite';
+import type { InvitationAnswerStatus } from './home-invitations';
 import type { SettlementState } from './settlement';
 import type {
   GroupCreation,
@@ -168,6 +169,16 @@ export const inviteTransitions = {
   confirm: ['closed', 'open', 'renewing'],
   renewing: ['closed', 'confirm'],
 } as const satisfies Transitions<InviteState['status']>;
+
+/**
+ * Invitations on Home (#1308): Join or Decline sends one answer at a time ('joining',
+ * 'declining'), and every outcome, an answer, a refusal, a failure or a lost reply, ends idle.
+ */
+export const homeInvitationTransitions = {
+  idle: ['joining', 'declining'],
+  joining: ['idle'],
+  declining: ['idle'],
+} as const satisfies Transitions<InvitationAnswerStatus>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {
