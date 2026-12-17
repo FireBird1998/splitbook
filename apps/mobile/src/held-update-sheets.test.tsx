@@ -8,6 +8,7 @@ import { unbroken } from './test-utils/layout';
 import { RecordPaymentSheet } from './ui/record-payment-sheet';
 import { CompactButton } from './ui/compact';
 import { GroupMembers } from './ui/group-members';
+import { InviteSheet } from './ui/invite-sheet';
 import { Snackbar } from './ui/compact/feedback';
 import { TagManager } from './ui/tag-manager';
 
@@ -409,7 +410,9 @@ it('waits to start the held notice until native sharing closes', async () => {
       c.closeTags();
       c.openMembers();
     });
-    await act(async () => screen!.root.findByType(GroupMembers).props.invite.onPress());
+    // Invite opens the Invite sheet (#1307); Share invite link shares as Invite did.
+    act(() => screen!.root.findByType(GroupMembers).props.invite.onPress());
+    await act(async () => screen!.root.findByType(InviteSheet).props.invite.onShare());
     expect(sharing).toHaveBeenCalled();
     vi.useFakeTimers();
     await act(async () => c.openWidget('home'));
@@ -615,7 +618,9 @@ it('releases native sharing after it resolves without leaving the foreground', a
       c.closeTags();
       c.openMembers();
     });
-    await act(async () => screen!.root.findByType(GroupMembers).props.invite.onPress());
+    // Invite opens the Invite sheet (#1307); Share invite link shares as Invite did.
+    act(() => screen!.root.findByType(GroupMembers).props.invite.onPress());
+    await act(async () => screen!.root.findByType(InviteSheet).props.invite.onShare());
     expect(sharing).toHaveBeenCalled();
     await act(async () => c.openWidget('home'));
     expect(c.getSnapshot().heldNotificationNotice).not.toBeNull();

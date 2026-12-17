@@ -118,6 +118,7 @@ import { RecordPaymentSheet } from './src/ui/record-payment-sheet';
 import { spellDay } from './src/ui/day-format';
 import { GroupActivity } from './src/ui/group-activity';
 import { GroupMembers } from './src/ui/group-members';
+import { InviteSheet } from './src/ui/invite-sheet';
 import { isGroupAdmin } from './src/data/member-roles';
 import type { MobileGroup, MobileSnapshot } from './src/data/types';
 import { shownGroup, type MobileController } from './src/data/mobile-controller';
@@ -1121,6 +1122,46 @@ function useShareInvite() {
 }
 
 /**
+ * The Invite sheet over a Group's page or its Members (#1307), and its Snackbar. Share invite link
+ * closes it and shares as Invite did; the new link's Snackbar shares the new one.
+ */
+function InviteSurface({ snackbarBottom }: { snackbarBottom?: number }) {
+  const shareInvite = useShareInvite();
+  const state = useMobileSnapshot(
+    controller,
+    ({ invite, offline, detail, groups }) => ({ invite, offline, detail, groups }),
+    sameSelection,
+  );
+  const group = shownGroup(state);
+  if (!group || state.invite.groupId !== group.id) return null;
+  return (
+    <InviteSheet
+      snackbarBottom={snackbarBottom}
+      invite={{
+        state: state.invite,
+        groupName: group.name,
+        offline: state.offline.active,
+        onShare: () => {
+          controller.closeInvite();
+          shareInvite();
+        },
+        onEmail: controller.startInviteByEmail,
+        onChangeEmail: controller.changeInviteEmail,
+        onSend: () => void controller.sendInvitation(),
+        onNewLink: controller.reviewNewInviteLink,
+        onConfirmNewLink: () => void controller.makeNewInviteLink(),
+        onClose: controller.closeInvite,
+        onShareNewLink: () => {
+          controller.dismissInviteDone();
+          shareInvite();
+        },
+        onDismissDone: controller.dismissInviteDone,
+      }}
+    />
+  );
+}
+
+/**
  * A Group Home doesn't list yet, while it is first read: its placeholders take the shape of an
  * all-time Group's, the commoner kind, and nothing of it is shown (#219). `XXX` is ISO 4217's
  * code for no currency, as wide as any.
@@ -1147,7 +1188,6 @@ function GroupScreen() {
   // The phone's day: an open Group takes the new one at midnight or after a zone change (#1302).
   const clock = usePhoneNow();
   const native = useHeldUpdateNativeOverlays();
-  const shareInvite = useShareInvite();
   const heldUpdate = useHeldUpdateBanner();
   const state = useMobileSnapshot(
     controller,
@@ -1162,6 +1202,7 @@ function GroupScreen() {
       settlement: snapshot.settlement,
       offline: snapshot.offline,
       share: snapshot.share,
+      inviteDone: snapshot.invite.done,
       restoreScroll: snapshot.restoreScroll,
       keptDraft: snapshot.keptDraft,
       snackbar: snapshot.snackbar,
@@ -1355,7 +1396,8 @@ function GroupScreen() {
     known && (group || state.detail.status === 'loading') && state.destination === 'expenses'
       ? known
       : null;
-  const actionBottom = state.snackbar ? 156 : 96;
+  // Above a Snackbar while one shows, the Invite sheet's too (#1307).
+  const actionBottom = state.snackbar || state.inviteDone ? 156 : 96;
   const actionSpace = useHeldUpdateBottomSpace(floating ? actionBottom : null);
   const discardDraft = useCallback(
     () =>
@@ -1477,7 +1519,7 @@ function GroupScreen() {
         ) : null
       }
       invite={{
-        onPress: shareInvite,
+        onPress: controller.openInvite,
         // Known is enough: a refresh in flight doesn't change who can be invited.
         disabled: state.share.status === 'loading' || !known,
         offline: state.offline.active,
@@ -1544,6 +1586,7 @@ function GroupScreen() {
               onLayout={actionSpace}
             />
           ) : null}
+          <InviteSurface />
           {state.snackbar && group ? (
             <GroupSnackbar
               notice={state.snackbar}
@@ -1765,7 +1808,6 @@ function GroupScreen() {
 
 /** Members and Group details: a full screen over the Group, which Back returns to. */
 function MembersScreen() {
-  const shareInvite = useShareInvite();
   const native = useHeldUpdateNativeOverlays();
   const state = useMobileSnapshot(
     controller,
@@ -1803,7 +1845,7 @@ function MembersScreen() {
       currentUserId={state.auth.user!.id}
       back={{ label: 'Back to Group', onPress: () => void controller.back() }}
       invite={{
-        onPress: shareInvite,
+        onPress: controller.openInvite,
         disabled: state.share.status === 'loading' || !group,
         offline: state.offline.active,
       }}
@@ -1857,6 +1899,7 @@ function MembersScreen() {
       }}
       notice={<OfflineNotice state={state.offline} onRetry={() => void controller.refresh()} />}
       unavailable={state.detail.message}
+      overlay={<InviteSurface snackbarBottom={24} />}
     />
   );
 }

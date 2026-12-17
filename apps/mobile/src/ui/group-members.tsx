@@ -644,6 +644,7 @@ export function GroupMembers({
   edit,
   notice,
   unavailable,
+  overlay,
 }: {
   /** Null when the Group was lost while the page was open. */
   group: MobileGroup | null;
@@ -659,6 +660,8 @@ export function GroupMembers({
   /** Shown above the details, e.g. the offline notice. */
   notice?: ReactNode;
   unavailable?: string | null;
+  /** Over the page, such as the Invite sheet and its Snackbar (#1307). */
+  overlay?: ReactNode;
 }) {
   const theme = useTheme();
   const isAdmin = isGroupAdmin(group, currentUserId);
@@ -839,6 +842,7 @@ export function GroupMembers({
       ) : edit?.state.done ? (
         <DoneNote message={edit.state.done} onDismiss={edit.onDismissDone} />
       ) : null}
+      {overlay}
       {group && edit ? (
         <GroupEditScreen
           groupName={group.name}

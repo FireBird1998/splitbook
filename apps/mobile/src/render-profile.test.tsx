@@ -142,6 +142,7 @@ vi.mock('./ui/group-edit', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-members', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-shell', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-snackbar', async (load) => counting.wrap(await load<Module>()));
+vi.mock('./ui/invite-sheet', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/held-update-surface', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/held-update-snackbar', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-workflows', async (load) => counting.wrap(await load<Module>()));

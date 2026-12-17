@@ -1383,7 +1383,7 @@ describe('App Members and Group details', () => {
     expect(app.text()).toContain('September groceries');
   });
 
-  it('invites from the page through the share sheet', async () => {
+  it('invites from the page through the Invite sheet and the share sheet', async () => {
     const { Share } = await import('react-native');
     const app = await renderApp();
     const inviteUrl = 'http://localhost:4138/join/deadbeef';
@@ -1398,6 +1398,10 @@ describe('App Members and Group details', () => {
     await app.press('Open Maple House');
     await openMembers(app);
     await app.press('Invite people');
+    // Invite opens the Invite sheet (#1307); Share invite link shares as Invite did.
+    expect(app.text()).toContain('Invite to Maple House');
+    expect(app.text()).toMatch(/expires 1\sJan 2030/);
+    await app.press('Share invite link');
     expect(Share.share).toHaveBeenLastCalledWith({
       message: `Join our Group on Splitbook: ${inviteUrl}`,
       title: 'Splitbook invitation',
