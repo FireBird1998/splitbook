@@ -12,6 +12,7 @@ import {
   notificationOpeningTransitions,
   headerSettingsTransitions,
   groupEditTransitions,
+  profileTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -25,6 +26,7 @@ const tables = {
   notifications: notificationTransitions,
   notificationOpening: notificationOpeningTransitions,
   groupEdit: groupEditTransitions,
+  profile: profileTransitions,
 };
 const monitored = new Set<ReturnType<typeof monitorFlows>>();
 
@@ -104,6 +106,15 @@ export function monitorFlows(controller: MobileController) {
       saves--;
     }
   };
+  const saveProfile = controller.saveProfile;
+  controller.saveProfile = async () => {
+    saves++;
+    try {
+      return await saveProfile();
+    } finally {
+      saves--;
+    }
+  };
   const stop = controller.subscribe(() => {
     const next = controller.getSnapshot();
     for (const flow of [
@@ -117,6 +128,7 @@ export function monitorFlows(controller: MobileController) {
       'notifications',
       'notificationOpening',
       'groupEdit',
+      'profile',
     ] as const) {
       const from = previous[flow].status,
         to = next[flow].status;
