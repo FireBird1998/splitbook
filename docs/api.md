@@ -739,6 +739,11 @@ so this read can create Expenses while recurring Expenses are switched on (see
 
 **Authorization:** Only group admins can update.
 
+Android's Edit Group details (#1305) sends only the fields that changed (`name`,
+`description`, `category`, and a Trip's `startDate` / `endDate`), then reads the
+Group again. Its 403 for an admin who lost only the role is the same as for
+someone outside the Group, so Android keeps the Group until that read decides.
+
 `alternateCurrencies`, when sent, is checked against the main currency the Group
 will have: one that includes the stored main currency, or a new `defaultCurrency`
 that is already one of the extra currencies, is refused with 422

@@ -898,7 +898,11 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     )
       next = {
         ...next,
-        groupEdit: { ...editing, status: 'refused', message: groupEditRefusedWords(readForEdit.name) },
+        groupEdit: {
+          ...editing,
+          status: 'refused',
+          message: groupEditRefusedWords(readForEdit.name),
+        },
       };
     const readForStepDown = next.detail.data;
     if (
@@ -7285,8 +7289,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       {
         groupId,
         options: { method: 'PATCH', body: changes },
-        // The Group, and its name and Theme in the Groups list.
-        outdated: [`group:${groupId}`, 'groups'],
+        // The Group, its Activity, and its name and Theme in the Groups list and on Home.
+        outdated: [`group:${groupId}`, `ledger:${groupId}`, 'groups', 'home'],
       },
       owner,
       onPage,
@@ -7319,7 +7323,11 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     if (lostAdminIn) {
       publish({
         ...snapshot,
-        groupEdit: { ...latestState, status: 'refused', message: groupEditRefusedWords(lostAdminIn) },
+        groupEdit: {
+          ...latestState,
+          status: 'refused',
+          message: groupEditRefusedWords(lostAdminIn),
+        },
       });
       return;
     }

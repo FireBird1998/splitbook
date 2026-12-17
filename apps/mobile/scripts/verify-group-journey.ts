@@ -53,6 +53,8 @@ async function verify() {
     let requests = 0;
     // Every request the controller sends, as its method and path, in order.
     const sent: string[] = [];
+    // The body of each Group settings write (#1305), in order.
+    const groupPatchBodies: unknown[] = [];
     let createPosts = 0;
     let joinPosts = 0;
     let invitePosts = 0;
@@ -67,6 +69,8 @@ async function verify() {
         host: target.hostname,
       });
       sent.push(`${init.method ?? 'GET'} ${target.pathname}`);
+      if (init.method === 'PATCH' && /^\/api\/groups\/[a-f\d]{24}$/i.test(target.pathname))
+        groupPatchBodies.push(JSON.parse(String(init.body)));
       const creating = init.method === 'POST' && target.pathname === '/api/groups';
       const joining = init.method === 'POST' && target.pathname.startsWith('/api/join/');
       const generating = init.method === 'POST' && target.pathname.endsWith('/invite-link');
@@ -171,6 +175,9 @@ async function verify() {
       },
       get sent() {
         return sent;
+      },
+      get groupPatchBodies() {
+        return groupPatchBodies;
       },
       get createPosts() {
         return createPosts;
@@ -490,9 +497,84 @@ async function verify() {
         detail: samView.detail.status,
       },
     );
+    checks.push('Make admin and Make member read back, and a lost admin role refused in place');
+
+    // #1305: on Members, Alex edits the Household's name and description; only those two fields
+    // are sent, the page shows what the server read back, and Activity records it. Sam, a member
+    // again, is offered no edit and sends nothing. Alex then puts the name back for the checks
+    // after this one, sending the name alone.
+    const groupDetails = z.object({
+      status: z.literal(200),
+      data: z.object({ name: z.string(), description: z.string().optional() }),
+    });
+    const serverDetails = async () => {
+      const response = await alex.authorized(`/api/groups/${household._id}`);
+      observe(response.status === 200, 'Could not read the Household’s details back.', {
+        status: response.status,
+      });
+      return groupDetails.parse(await response.json()).data;
+    };
+    const editedName = `${householdName} edited`;
+    const editedDescription = `Edited on Android ${runId}`;
+    const bodiesBefore = alex.groupPatchBodies.length;
+    alex.controller.openGroupEdit();
+    observe(
+      alex.controller.getSnapshot().groupEdit.status === 'editing',
+      'Edit Group details did not open for an admin.',
+      { status: alex.controller.getSnapshot().groupEdit.status },
+    );
+    alex.controller.changeGroupEdit({ name: editedName, description: editedDescription });
+    await alex.controller.saveGroupEdit();
+    const edited = alex.controller.getSnapshot();
+    const editedOnServer = await serverDetails();
+    observe(
+      edited.groupEdit.status === 'closed' &&
+        edited.groupEdit.done === 'Group details saved' &&
+        edited.detail.data?.name === editedName &&
+        edited.detail.data?.description === editedDescription &&
+        editedOnServer.name === editedName &&
+        editedOnServer.description === editedDescription,
+      'Edit Group details did not reach the server or was not read back.',
+      {
+        status: edited.groupEdit.status,
+        message: edited.groupEdit.message,
+        shownName: edited.detail.data?.name === editedName,
+        serverName: editedOnServer.name === editedName,
+      },
+    );
+    assert.deepEqual(alex.groupPatchBodies.slice(bodiesBefore), [
+      { name: editedName, description: editedDescription },
+    ]);
+    const activity = await alex.authorized(`/api/groups/${household._id}/activity`);
+    observe(
+      activity.status === 200 && (await activity.text()).includes('group_updated'),
+      'Activity did not record the Group details change.',
+      { status: activity.status },
+    );
+    const samGroupWrites = () =>
+      sam.sent.filter((call) => call === `PATCH /api/groups/${household._id}`).length;
+    const samWritesBefore = samGroupWrites();
+    sam.controller.openGroupEdit();
+    await sam.controller.saveGroupEdit();
+    observe(
+      sam.controller.getSnapshot().groupEdit.status === 'closed' &&
+        samGroupWrites() === samWritesBefore,
+      'A member who is not an admin could edit Group details.',
+      { status: sam.controller.getSnapshot().groupEdit.status },
+    );
+    alex.controller.openGroupEdit();
+    alex.controller.changeGroupEdit({ name: householdName });
+    await alex.controller.saveGroupEdit();
+    observe(
+      alex.controller.getSnapshot().detail.data?.name === householdName &&
+        (await serverDetails()).name === householdName,
+      'Putting the Household’s name back did not reach the server.',
+      { status: alex.controller.getSnapshot().groupEdit.status },
+    );
+    assert.deepEqual(alex.groupPatchBodies.slice(bodiesBefore + 1), [{ name: householdName }]);
     await sam.controller.back();
     await alex.controller.back();
-    checks.push('Make admin and Make member read back, and a lost admin role refused in place');
+    checks.push('Edit Group details sends only the changes, is read back and is admin only');
 
     // #1253: Alex removes Sam on Members. Sam owes him first, so the server refuses in its own
     // words, with Balances; once Sam has paid him back, the removal goes through and is read back.

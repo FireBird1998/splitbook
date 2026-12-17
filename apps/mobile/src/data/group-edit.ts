@@ -153,7 +153,8 @@ export function groupEditServerErrors(details: unknown, draft: GroupEditFields):
     if (field === 'name') errors.name = local.name ?? groupEditWords.nameLong;
     else if (field === 'description')
       errors.description = local.description ?? groupEditWords.descriptionLong;
-    else if (field === 'startDate') errors.startDate = local.startDate ?? groupEditWords.invalidDate;
+    else if (field === 'startDate')
+      errors.startDate = local.startDate ?? groupEditWords.invalidDate;
     else if (field === 'endDate') errors.endDate = local.endDate ?? groupEditWords.endBeforeStart;
   }
   return errors;

@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
+import { KeyboardAvoidingView, Modal, Pressable, ScrollView, TextInput, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { GROUP_THEME_LIST, getGroupTheme } from '@splitbook/shared/group-themes';
 import type { GroupCategory } from '@splitbook/shared/types';
@@ -244,96 +244,99 @@ export function GroupEditScreen({
         <View style={{ height: 4 }}>
           {saving ? <LinearProgress label="Saving Group details" /> : null}
         </View>
-        <ScrollView
-          style={{ flex: 1 }}
-          keyboardShouldPersistTaps="handled"
-          contentContainerStyle={{ padding: 16, paddingTop: 8, gap: 16 }}
-        >
-          {state.message ? (
-            <Banner tone={refused ? 'warning' : 'error'} message={state.message} />
-          ) : null}
-          <CountedField
-            label="Name"
-            value={draft.name}
-            limit={NAME_LIMIT}
-            error={errors.name}
-            editable={!locked}
-            onChange={(name) => onChange({ name })}
-          />
-          <CountedField
-            label="Description"
-            value={draft.description}
-            limit={DESCRIPTION_LIMIT}
-            error={errors.description}
-            multiline
-            editable={!locked}
-            onChange={(description) => onChange({ description })}
-          />
-          <View style={{ flexDirection: 'row' }}>
-            <PickField
-              label="Theme"
-              value={theme0.label}
-              icon={themeIcons[draft.category]}
-              disabled={locked}
-              hint="Opens the Themes"
-              onPress={() => setChoosing('theme')}
+        {/* The keyboard leaves room for what's typed: the fields and Save shrink above it. */}
+        <KeyboardAvoidingView behavior="height" style={{ flex: 1 }}>
+          <ScrollView
+            style={{ flex: 1 }}
+            keyboardShouldPersistTaps="handled"
+            contentContainerStyle={{ padding: 16, paddingTop: 8, gap: 16 }}
+          >
+            {state.message ? (
+              <Banner tone={refused ? 'warning' : 'error'} message={state.message} />
+            ) : null}
+            <CountedField
+              label="Name"
+              value={draft.name}
+              limit={NAME_LIMIT}
+              error={errors.name}
+              editable={!locked}
+              onChange={(name) => onChange({ name })}
+            />
+            <CountedField
+              label="Description"
+              value={draft.description}
+              limit={DESCRIPTION_LIMIT}
+              error={errors.description}
+              multiline
+              editable={!locked}
+              onChange={(description) => onChange({ description })}
+            />
+            <View style={{ flexDirection: 'row' }}>
+              <PickField
+                label="Theme"
+                value={theme0.label}
+                icon={themeIcons[draft.category]}
+                disabled={locked}
+                hint="Opens the Themes"
+                onPress={() => setChoosing('theme')}
+              />
+            </View>
+            {trip ? (
+              <View style={{ gap: 6 }}>
+                <View style={{ flexDirection: large ? 'column' : 'row', gap: 10 }}>
+                  <PickField
+                    label="Trip starts"
+                    value={spelled(draft.startDate)}
+                    error={!!errors.startDate}
+                    disabled={locked}
+                    hint="Opens a calendar"
+                    onPress={() => setChoosing('startDate')}
+                  />
+                  <PickField
+                    label="Trip ends"
+                    value={spelled(draft.endDate)}
+                    error={!!errors.endDate}
+                    disabled={locked}
+                    hint="Opens a calendar"
+                    onPress={() => setChoosing('endDate')}
+                  />
+                </View>
+                {datesError ? (
+                  <FieldError message={datesError} />
+                ) : (
+                  <CompactText variant="small" tone="secondary">
+                    Trip days follow these dates.
+                  </CompactText>
+                )}
+              </View>
+            ) : null}
+          </ScrollView>
+          <View
+            style={{
+              paddingHorizontal: 16,
+              paddingTop: 12,
+              paddingBottom: 16,
+              gap: 8,
+              borderTopWidth: 1,
+              borderColor: theme.border,
+              backgroundColor: theme.surface,
+            }}
+          >
+            {offline && !refused ? (
+              <CompactText variant="small" tone="secondary" style={{ textAlign: 'center' }}>
+                {groupEditNeedsConnection}
+              </CompactText>
+            ) : null}
+            <CompactButton
+              block
+              label="Save changes"
+              busy={saving ? 'Saving…' : undefined}
+              disabled={!changed || !valid || locked || offline}
+              hint={offline ? groupEditNeedsConnection : undefined}
+              onPress={onSave}
             />
           </View>
-          {trip ? (
-            <View style={{ gap: 6 }}>
-              <View style={{ flexDirection: large ? 'column' : 'row', gap: 10 }}>
-                <PickField
-                  label="Trip starts"
-                  value={spelled(draft.startDate)}
-                  error={!!errors.startDate}
-                  disabled={locked}
-                  hint="Opens a calendar"
-                  onPress={() => setChoosing('startDate')}
-                />
-                <PickField
-                  label="Trip ends"
-                  value={spelled(draft.endDate)}
-                  error={!!errors.endDate}
-                  disabled={locked}
-                  hint="Opens a calendar"
-                  onPress={() => setChoosing('endDate')}
-                />
-              </View>
-              {datesError ? (
-                <FieldError message={datesError} />
-              ) : (
-                <CompactText variant="small" tone="secondary">
-                  Trip days follow these dates.
-                </CompactText>
-              )}
-            </View>
-          ) : null}
-        </ScrollView>
-        <View
-          style={{
-            paddingHorizontal: 16,
-            paddingTop: 12,
-            paddingBottom: 16,
-            gap: 8,
-            borderTopWidth: 1,
-            borderColor: theme.border,
-            backgroundColor: theme.surface,
-          }}
-        >
-          {offline && !refused ? (
-            <CompactText variant="small" tone="secondary" style={{ textAlign: 'center' }}>
-              {groupEditNeedsConnection}
-            </CompactText>
-          ) : null}
-          <CompactButton
-            block
-            label="Save changes"
-            busy={saving ? 'Saving…' : undefined}
-            disabled={!changed || !valid || locked || offline}
-            hint={offline ? groupEditNeedsConnection : undefined}
-            onPress={onSave}
-          />
-        </View>
+        </KeyboardAvoidingView>
         <BottomSheet
           visible={choosing === 'theme'}
           title="Theme"
@@ -372,7 +375,9 @@ export function GroupEditScreen({
           title={choosing === 'endDate' ? 'Trip ends' : 'Trip starts'}
           value={choosing === 'endDate' ? draft.endDate : draft.startDate}
           locked={locked}
-          onChange={(day) => onChange(choosing === 'endDate' ? { endDate: day } : { startDate: day })}
+          onChange={(day) =>
+            onChange(choosing === 'endDate' ? { endDate: day } : { startDate: day })
+          }
           onDone={() => setChoosing(null)}
         />
         <BottomSheet

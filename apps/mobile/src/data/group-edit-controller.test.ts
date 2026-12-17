@@ -266,6 +266,20 @@ describe('Editing Group details', () => {
     expect(edit(f).status).toBe('closed');
   });
 
+  it('keeps the Group when the write is refused: only the Group’s own read decides access', async () => {
+    const f = await onMembers();
+    f.answerGroup(() => refusal(403, 'FORBIDDEN', 'Forbidden'));
+    f.controller.openGroupEdit();
+    f.controller.changeGroupEdit({ name: 'Goa trip 2026' });
+    await f.controller.saveGroupEdit();
+    const after = f.controller.getSnapshot();
+    // Still an admin by the read after it: a failure, the edits kept to try again.
+    expect(after.groupEdit).toMatchObject({ status: 'error', draft: { name: 'Goa trip 2026' } });
+    expect(after.detail).toMatchObject({ status: 'ready', id: groupId });
+    expect(after.groups.data.map(({ id }) => id)).toEqual([groupId]);
+    expect([...f.cache.keys()].some((key) => key.includes(groupId))).toBe(true);
+  });
+
   it('says so when a read meanwhile shows the admin a member', async () => {
     const f = await onMembers();
     f.controller.openGroupEdit();

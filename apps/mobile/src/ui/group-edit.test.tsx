@@ -15,7 +15,7 @@ import type {
   MobileGroup,
   StepDownState,
 } from '../data/types';
-import { closedGroupEdit, type GroupEditState } from '../data/group-edit';
+import { closedGroupEdit, type GroupEditFields, type GroupEditState } from '../data/group-edit';
 import { findHosts, largeTextWindows, unreadText } from '../test-utils/layout';
 import { setWindow } from '../test-utils/native';
 import { ThemeContext } from './theme';
@@ -47,14 +47,14 @@ const goa: MobileGroup = {
   createdAt: new Date(),
   updatedAt: new Date(),
 };
-const fields = {
+const fields: GroupEditFields = {
   name: 'Goa trip',
   description: 'Four days on the coast. Flights are separate.',
-  category: 'trip' as const,
+  category: 'trip',
   startDate: '2026-12-12',
   endDate: '2026-12-16',
 };
-const editing = (draft: Partial<typeof fields> = {}, more: Partial<GroupEditState> = {}) =>
+const editing = (draft: Partial<GroupEditFields> = {}, more: Partial<GroupEditState> = {}) =>
   ({
     ...closedGroupEdit(),
     groupId: goa.id,
@@ -417,7 +417,9 @@ describe('Edit Group (#1305)', () => {
 
   it('says losing the admin role, with nothing to save', () => {
     const words = 'You’re no longer an admin of Goa trip. Your changes weren’t saved.';
-    const { root } = screen(editing({ name: 'Goa trip 2026' }, { status: 'refused', message: words }));
+    const { root } = screen(
+      editing({ name: 'Goa trip 2026' }, { status: 'refused', message: words }),
+    );
     expect(text(root)).toContain(words);
     expect(disabled(button(root, 'Save changes'))).toBe(true);
     expect(button(root, 'Name').props.editable).toBe(false);
@@ -473,7 +475,9 @@ describe.each(['light', 'dark'] as const)('Edit Group at large text in %s (#1305
     // The two dates stack at large text, each as wide as the screen.
     const dates = findHosts(
       tree as ReactTestRendererJSON,
-      (props) => typeof props.accessibilityLabel === 'string' && /^Trip (starts|ends)/.test(props.accessibilityLabel),
+      (props) =>
+        typeof props.accessibilityLabel === 'string' &&
+        /^Trip (starts|ends)/.test(props.accessibilityLabel),
     );
     expect(dates).toHaveLength(2);
   });

@@ -91,10 +91,7 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
     if (special) return special;
     const self = group.members.find(({ user }) => user._id === alexId);
     if (self?.role !== 'admin')
-      return Response.json(
-        { error: 'Forbidden', code: 'FORBIDDEN', status: 403 },
-        { status: 403 },
-      );
+      return Response.json({ error: 'Forbidden', code: 'FORBIDDEN', status: 403 }, { status: 403 });
     updateGroup(body);
     return Response.json({ data: group, status: 200 });
   });
