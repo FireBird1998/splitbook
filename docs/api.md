@@ -268,6 +268,14 @@ of an Expense, payment or To review save recorded before the archive is still
 confirmed. `apps/web/src/app/api/groups/[id]/archived-group-writes.integration.test.ts`
 pins each.
 
+Android's Archive Group (#1311) sends `DELETE /api/groups/[id]` once, on an
+admin's tap. Only an admin may archive (403 otherwise, the same 403 as for
+someone outside the Group, so Android keeps the Group until its own read
+decides). An archived Group leaves `GET /api/groups` and Home's figures
+(`GET /api/user/balances`) for every member, while `GET /api/groups/[id]` still
+answers with `isArchived: true`, which Android treats as a Group it lost. A
+dropped request is settled by that read, never by sending again.
+
 ---
 
 ## Auth
