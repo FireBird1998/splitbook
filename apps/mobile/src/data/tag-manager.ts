@@ -8,6 +8,14 @@ import {
 import type { tagManagement, MobileTagIntent, TagRead, TagRecovery } from './tag-management';
 import { RequestError, Superseded } from './transport';
 
+/**
+ * Delete a Tag (#1310), a step of its own: asked first ('confirm'), sent once ('deleting'). The
+ * server's in-use refusal leaves nothing to send and offers Archive ('refused'); a Tag that
+ * changed meanwhile, or the last active one, is reviewed as other changes are ('review'); a lost
+ * reply waits for Check again or Try again ('uncertain'). Each ends 'closed', as leaving does.
+ */
+export type TagDeletion = 'closed' | 'confirm' | 'deleting' | 'refused' | 'review' | 'uncertain';
+
 export interface TagManagerState {
   groupId: string | null;
   snapshot: TagSnapshot | null;
@@ -33,6 +41,10 @@ export interface TagManagerState {
    * `recovery` until they do.
    */
   done: Extract<TagActionResult, { state: 'applied' }> | null;
+  /** Where Delete a Tag stands (#1310). */
+  deletion: TagDeletion;
+  /** A Tag this member went to delete that someone had already deleted: it's gone, as asked. */
+  gone: string | null;
 }
 /** Said when a sent change got no reply: it may have happened, so the member checks first. */
 export const unconfirmedTagMessage =
@@ -78,7 +90,12 @@ export const emptyTagManager = (): TagManagerState => ({
   busy: false,
   message: '',
   done: null,
+  deletion: 'closed',
+  gone: null,
 });
+
+const nameOf = (snapshot: TagSnapshot | null, tagId: string) =>
+  snapshot?.tags.find((tag) => tag.id === tagId)?.name;
 
 /** A view of controller-owned reads and durable action recovery; closure drops late UI replies. */
 export function tagManager({
@@ -165,8 +182,11 @@ export function tagManager({
       ['TAG_ADMIN_REQUIRED', 'TAG_PERMISSION_UNCONFIRMED'].includes(error.code ?? '')
         ? { snapshot: read().snapshot ? { ...read().snapshot!, canManage: false } : null }
         : {}),
+      // The in-use refusal leaves nothing to review: Delete offers Archive instead (#1310).
       reviewRequired:
-        (error instanceof RequestError && isDefinitiveTagRejection(error.status, error.code)) ||
+        (error instanceof RequestError &&
+          isDefinitiveTagRejection(error.status, error.code) &&
+          read().deletion !== 'refused') ||
         read().reviewRequired,
       message:
         error instanceof RequestError
@@ -222,7 +242,72 @@ export function tagManager({
       result: null,
       message: '',
       done: null,
+      gone: null,
+      deletion: edit.action === 'delete' ? 'confirm' : 'closed',
     });
+  };
+  /**
+   * Where a Delete that didn't go through leaves it (#1310). A Tag already deleted elsewhere is
+   * gone, as asked: its refusal is let go and the Tags shown are the server's. In use, Archive is
+   * offered; any other refusal is reviewed. A change sent without a reply waits to be checked;
+   * one that was never sent goes back to its confirm.
+   */
+  const deleteFailed = async (error: unknown, tagId: string, name: string | undefined) => {
+    if (error instanceof RequestError && isDefinitiveTagRejection(error.status, error.code)) {
+      const parsed = tagSnapshotSchema.safeParse(Object(error.details).snapshot);
+      if (
+        error.code === 'TAG_CHANGED' &&
+        parsed.success &&
+        !parsed.data.tags.some((tag) => tag.id === tagId && !tag.isDeleted)
+      ) {
+        await client().acknowledge();
+        update({
+          ...served(parsed.data),
+          recovery: null,
+          result: null,
+          edit: null,
+          duplicate: null,
+          reviewRequired: false,
+          message: '',
+          deletion: 'closed',
+          gone: name ?? 'The Tag',
+        });
+        return true;
+      }
+      update({ deletion: error.code === 'TAG_IN_USE' ? 'refused' : 'review' });
+      return false;
+    }
+    let unresolved = false;
+    try {
+      const record = await client().recovery();
+      unresolved = !!record && !record.confirmed && !record.rejected;
+    } catch {
+      unresolved = true;
+    }
+    update({ deletion: unresolved ? 'uncertain' : 'confirm' });
+    return false;
+  };
+  /**
+   * Sends a Delete, or its exact retry, and settles where it leaves the member: a Delete made here
+   * ends in its short note; a retried one shows its outcome as any retried change does.
+   */
+  const sendDelete = async (
+    send: () => Promise<TagActionResult>,
+    settle: (result: TagActionResult) => unknown = finish,
+  ) => {
+    const edit = read().recovery?.command.intent ?? read().edit;
+    if (!edit || edit.action !== 'delete') return settle(await send());
+    const name = nameOf(read().snapshot, edit.tagId);
+    update({ deletion: 'deleting', gone: null });
+    let result: TagActionResult;
+    try {
+      result = await send();
+    } catch (error) {
+      if (await deleteFailed(error, edit.tagId, name)) return;
+      throw error;
+    }
+    await settle(result);
+    update({ deletion: 'closed' });
   };
   const submit = () =>
     run(async () => {
@@ -247,7 +332,7 @@ export function tagManager({
           return;
         }
       }
-      await finish(await client().submit(edit));
+      await sendDelete(() => client().submit(edit));
       await refresh();
     });
   return {
@@ -261,6 +346,13 @@ export function tagManager({
         );
         const recovery = await recover();
         if (recovery?.confirmed) update({ result: recovery.confirmed });
+        // A Delete sent on an earlier visit, its outcome unknown, waits to be checked (#1310).
+        if (
+          recovery?.command.intent.action === 'delete' &&
+          !recovery.confirmed &&
+          !recovery.rejected
+        )
+          update({ edit: recovery.command.intent, deletion: 'uncertain' });
         if (recovery?.rejected && recovery.command.intent.action !== 'delete')
           update({
             edit: recovery.command.intent,
@@ -284,7 +376,8 @@ export function tagManager({
       return submit();
     },
     dismissDone: () => update({ done: null }),
-    edit(tag: ManagedTag, action: 'rename' | 'archive' | 'restore') {
+    dismissGone: () => update({ gone: null }),
+    edit(tag: ManagedTag, action: 'rename' | 'archive' | 'restore' | 'delete') {
       if (tag.isDeleted) return;
       setEdit(
         action === 'rename'
@@ -308,16 +401,31 @@ export function tagManager({
     },
     cancelEdit() {
       if (!read().busy && !read().recovery)
-        update({ edit: null, duplicate: null, reviewRequired: false, message: '' });
+        update({
+          edit: null,
+          duplicate: null,
+          reviewRequired: false,
+          message: '',
+          deletion: 'closed',
+        });
     },
     submit,
     check: () =>
       run(async () => {
-        showResult(await client().check());
+        const result = await client().check();
+        showResult(result);
+        // A Delete is made once its receipt is found; until then it waits as it was (#1310).
+        if (result.state === 'applied' && read().deletion === 'uncertain')
+          update({ deletion: 'closed' });
         await refresh();
       }),
     retry: () =>
       run(async () => {
+        if (read().recovery?.command.intent.action === 'delete') {
+          await sendDelete(() => client().retry(), showResult);
+          await refresh();
+          return;
+        }
         showResult(await client().retry());
         await refresh();
       }),
@@ -330,6 +438,7 @@ export function tagManager({
           edit: null,
           reviewRequired: false,
           duplicate: null,
+          deletion: 'closed',
         });
         await refresh();
       }),
@@ -340,6 +449,19 @@ export function tagManager({
         if (!edit || !read().snapshot?.canManage) return;
         if (edit.action !== 'create') {
           const tag = read().snapshot!.tags.find((tag) => tag.id === edit.tagId && !tag.isDeleted);
+          // Deleted meanwhile: what the member asked for is done (#1310).
+          if (!tag && edit.action === 'delete') {
+            await client().acknowledge();
+            update({
+              recovery: null,
+              edit: null,
+              reviewRequired: false,
+              message: '',
+              deletion: 'closed',
+              gone: nameOf(read().snapshot, edit.tagId) ?? 'The Tag',
+            });
+            return;
+          }
           if (!tag)
             throw new Error(
               'name' in edit
@@ -353,7 +475,37 @@ export function tagManager({
           recovery: null,
           reviewRequired: false,
           message: 'name' in edit ? reviewedTagMessage : reviewedTagChangeMessage,
+          ...(edit.action === 'delete' ? { deletion: 'confirm' as const } : {}),
         });
+      }),
+    /**
+     * The in-use refusal's way forward (#1310): Archive the Tag instead, as the member's own one
+     * tap, sent once. What follows is what Archive shows. An archived Tag offers nothing here.
+     */
+    archiveInstead: () =>
+      run(async () => {
+        const edit = read().edit;
+        if (read().deletion !== 'refused' || !edit || edit.action !== 'delete') return;
+        const tag = read().snapshot?.tags.find((tag) => tag.id === edit.tagId && !tag.isDeleted);
+        if (!tag || tag.isArchived || !read().snapshot?.canManage) return;
+        if (read().recovery) await client().acknowledge();
+        const archive = {
+          action: 'archive' as const,
+          tagId: tag.id,
+          expectedRevision: tag.revision,
+        };
+        update({
+          recovery: null,
+          result: null,
+          edit: archive,
+          originalName: '',
+          duplicate: null,
+          reviewRequired: false,
+          message: '',
+          deletion: 'closed',
+        });
+        await finish(await client().submit(archive));
+        await refresh();
       }),
     restoreDuplicate: () =>
       run(async () => {

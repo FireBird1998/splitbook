@@ -195,6 +195,20 @@ export const groupArchiveTransitions = {
   refused: ['closed'],
   error: ['closed', 'archiving', 'refused'],
 } as const satisfies Transitions<GroupArchiveState['status']>;
+/**
+ * Delete a Tag (#1310): asked first, sent once by the member's tap, never again on its own. The
+ * in-use refusal only closes (Archive it instead starts Archive, its own change); a Tag changed
+ * meanwhile, or the last active one, is reviewed and asked again; a lost reply waits for Check
+ * again or Try again. Leaving Tags, or a Tag already deleted elsewhere, closes it.
+ */
+export const tagDeletionTransitions = {
+  closed: ['confirm', 'uncertain'],
+  confirm: ['closed', 'deleting'],
+  deleting: ['closed', 'confirm', 'refused', 'review', 'uncertain'],
+  refused: ['closed'],
+  review: ['closed', 'confirm'],
+  uncertain: ['closed', 'deleting'],
+} as const satisfies Transitions<import('./tag-manager').TagDeletion>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {

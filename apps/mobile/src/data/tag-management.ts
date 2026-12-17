@@ -11,7 +11,8 @@ import {
 } from '@splitbook/shared/tag-management';
 import { RequestError } from './transport';
 
-export type MobileTagIntent = Exclude<TagIntent, { action: 'delete' }>;
+/** Every Tag action the server takes, Delete included (#1310): each is kept, sent once, checked. */
+export type MobileTagIntent = TagIntent;
 /**
  * The Tags as a read answered them (#638): the server's answer, or this phone's saved copy
  * (`saved`), each with when it was read. A saved copy is never presented as current.
@@ -26,13 +27,11 @@ const shownSchema = z.object({
   refreshedAt: z.number().finite().nonnegative(),
   value: z.unknown(),
 });
-const recordSchema = z
-  .object({
-    command: tagCommandSchema,
-    confirmed: tagActionResultSchema.optional(),
-    rejected: z.object({ code: z.string(), message: z.string() }).optional(),
-  })
-  .refine((record) => record.command.intent.action !== 'delete');
+const recordSchema = z.object({
+  command: tagCommandSchema,
+  confirmed: tagActionResultSchema.optional(),
+  rejected: z.object({ code: z.string(), message: z.string() }).optional(),
+});
 export type TagRecovery = z.infer<typeof recordSchema>;
 /**
  * Whether a Tag change kept on this device is neither confirmed nor refused (#638). One it
@@ -159,8 +158,6 @@ export function tagManagement({
         if (await recovery())
           throw new Error('Resolve the previous Tag action before starting another.');
         const command = tagCommandSchema.parse({ requestId: key(), intent });
-        if (command.intent.action === 'delete')
-          throw new Error('Deleting Tags is not available here.');
         try {
           await save({ command });
         } catch {

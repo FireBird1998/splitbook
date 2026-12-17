@@ -319,7 +319,7 @@ const announced = () =>
   )?.element;
 /** Long enough for a sheet to slide in and its name box to take the keyboard. */
 const sheetIn = () => act(() => new Promise((resolve) => setTimeout(resolve, 650)));
-/** The long-named Tag's row: "Opens Rename", or "Opens Rename and Archive" beside another. */
+/** The long-named Tag's row: "Opens Rename", or "Opens Rename, Archive and Delete" beside another. */
 const row = `${longName}, active. Opens Rename`;
 /** Press a Tag's row by the start of its spoken label: its name and state. */
 const pressRow = async (label: string) => {
@@ -453,7 +453,7 @@ describe('A Tag’s options, in sheets over the list', () => {
 
   it('restores an archived Tag in one step, with nothing to type', async () => {
     await openManageTags();
-    await press('Old rent, archived. Opens Restore');
+    await press('Old rent, archived. Opens Restore and Delete');
     expect(sheetTitle()).toEqual(['Old rent']);
     await press('Restore, Offer it on new Expenses again');
     await sheetIn();
@@ -470,7 +470,7 @@ describe('A Tag’s options, in sheets over the list', () => {
       'A Group needs one active Tag. Create or restore another Tag first.',
     );
     await press(`Close ${longName}`);
-    await press('Old rent, archived. Opens Restore');
+    await press('Old rent, archived. Opens Restore and Delete');
     await press('Restore, Offer it on new Expenses again');
     await pressRow(row);
     await press('Archive, Stop offering it. Saved Expenses keep it.');
@@ -514,7 +514,7 @@ describe('Tags that can’t be changed here', () => {
     expect(offered('New Tag')).toBe(false);
     // Each Tag is listed, and none opens options.
     expect(rowOffered(`${longName}, active`)).toBe(false);
-    expect(offered('Old rent, archived. Opens Restore')).toBe(false);
+    expect(offered('Old rent, archived. Opens Restore and Delete')).toBe(false);
   });
 
   it('shows them to a member who isn’t an admin, with nothing to change', async () => {
@@ -529,7 +529,7 @@ describe('Tags that can’t be changed here', () => {
     expect(offered('Old rent, archived')).toBe(true);
     expect(offered(`${longName}, active`)).toBe(true);
     expect(rowOffered(`${longName}, active`)).toBe(false);
-    expect(offered('Old rent, archived. Opens Restore')).toBe(false);
+    expect(offered('Old rent, archived. Opens Restore and Delete')).toBe(false);
   });
 });
 
@@ -997,7 +997,7 @@ describe.each(['light', 'dark'] as const)('an archived Tag in %s (#646)', (mode)
     // The row itself isn't dimmed, and its ⋮ is drawn as an active Tag's is.
     const row = (label: string) =>
       findHosts(json, (props) => props.accessibilityLabel === label)[0]!;
-    const archived = row('Old rent, archived. Opens Restore');
+    const archived = row('Old rent, archived. Opens Restore and Delete');
     const active = row(`${longName}, active. Opens Rename`);
     expect(flatten(archived.props.style).opacity).toBeUndefined();
     const menu = (node: ReactTestRendererJSON) =>
