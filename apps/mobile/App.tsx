@@ -1848,6 +1848,7 @@ function MembersScreen() {
       memberRemoval,
       stepDown,
       groupEdit,
+      groupArchive,
       toReview,
     }) => ({
       auth,
@@ -1860,6 +1861,7 @@ function MembersScreen() {
       memberRemoval,
       stepDown,
       groupEdit,
+      groupArchive,
       toReview,
     }),
     sameSelection,
@@ -1922,6 +1924,14 @@ function MembersScreen() {
         onKeepEditing: controller.keepEditingGroup,
         onDiscard: controller.discardGroupEdit,
         onDismissDone: controller.dismissGroupEditDone,
+      }}
+      archive={{
+        state: state.groupArchive,
+        offline: state.offline.active,
+        onOpen: () => void controller.reviewArchiveGroup(),
+        onConfirm: () => void controller.archiveGroup(),
+        onCancel: controller.cancelArchiveGroup,
+        onCheck: () => void controller.showArchiveCheck(),
       }}
       notice={<OfflineNotice state={state.offline} onRetry={() => void controller.refresh()} />}
       unavailable={state.detail.message}

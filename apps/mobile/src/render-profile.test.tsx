@@ -136,6 +136,7 @@ vi.mock('./ui/expense-form', async (load) => counting.wrap(await load<Module>())
 vi.mock('./ui/expense-record-view', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/financial-views', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-activity', async (load) => counting.wrap(await load<Module>()));
+vi.mock('./ui/group-archive', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-balances', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-expenses', async (load) => counting.wrap(await load<Module>()));
 vi.mock('./ui/group-edit', async (load) => counting.wrap(await load<Module>()));

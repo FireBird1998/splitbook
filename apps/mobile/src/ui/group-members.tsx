@@ -33,6 +33,7 @@ import { Icon } from './primitives';
 import { GroupEditScreen, groupEditNeedsConnection, themeIcons } from './group-edit';
 import { spellDayKey } from './day-format';
 import type { GroupEditFields, GroupEditState } from '../data/group-edit';
+import { ArchiveGroupButton, ArchiveGroupSheet, type GroupArchiveActions } from './group-archive';
 import { fonts, useTheme } from './theme';
 import { SEPARATOR, counted } from '@splitbook/shared/separator';
 
@@ -642,6 +643,7 @@ export function GroupMembers({
   removal,
   stepDown,
   edit,
+  archive,
   notice,
   unavailable,
   overlay,
@@ -657,6 +659,8 @@ export function GroupMembers({
   stepDown: StepDownActions;
   /** Edit Group details (#1305); without it Details offers no Edit. */
   edit?: GroupEditActions;
+  /** Archive Group (#1311); without it admins are offered no Archive Group. */
+  archive?: GroupArchiveActions;
   /** Shown above the details, e.g. the offline notice. */
   notice?: ReactNode;
   unavailable?: string | null;
@@ -817,6 +821,7 @@ export function GroupMembers({
                   {leaveNeedsConnection}
                 </CompactText>
               ) : null}
+              {isAdmin && archive ? <ArchiveGroupButton archive={archive} /> : null}
             </View>
           </>
         )}
@@ -837,6 +842,7 @@ export function GroupMembers({
         <StepDownSheet group={group} currentUserId={currentUserId} stepDown={stepDown} />
       ) : null}
       {group ? <RemoveMemberSheet group={group} removal={removal} /> : null}
+      {group && archive ? <ArchiveGroupSheet group={group} archive={archive} /> : null}
       {roles.state.done ? (
         <DoneNote message={roles.state.done} onDismiss={roles.onDismissDone} />
       ) : edit?.state.done ? (
