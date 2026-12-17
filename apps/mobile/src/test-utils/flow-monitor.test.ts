@@ -44,6 +44,23 @@ function publisher() {
 }
 
 describe('the public flow monitor', () => {
+  // #1305: Edit Group details is its own flow, saved only by the command that saves it.
+  it('checks the Group edit flow: declared steps, and saving only through its command', () => {
+    const { controller, publish } = publisher();
+    const check = monitorFlows(controller);
+    const groupEdit = controller.getSnapshot().groupEdit;
+    publish({ ...controller.getSnapshot(), groupEdit: { ...groupEdit, status: 'editing' } });
+    publish({ ...controller.getSnapshot(), groupEdit: { ...groupEdit, status: 'saving' } });
+    publish({ ...controller.getSnapshot(), groupEdit: { ...groupEdit, status: 'closed' } });
+    publish({ ...controller.getSnapshot(), groupEdit: { ...groupEdit, status: 'error' } });
+    expect(() => check.assertValid()).toThrow(
+      [
+        'groupEdit: saving without an explicit save command',
+        'groupEdit: undeclared closed → error',
+      ].join('\n'),
+    );
+    check.stop();
+  });
   // #1254: stepping down is its own flow, sent only by the command that sends it.
   it('checks the step-down flow: declared steps, and stepping only through its command', () => {
     const { controller, publish } = publisher();

@@ -26,6 +26,16 @@ import {
 import { groupCurrencySettingsSchema } from '@splitbook/shared/group-currency-settings';
 import { emptyTagManager, tagManager } from './tag-manager';
 import { canStepDown, isGroupAdmin, removalSendable, roleComplement } from './member-roles';
+import {
+  closedGroupEdit,
+  groupEditChanged,
+  groupEditChanges,
+  groupEditErrors,
+  groupEditFields,
+  groupEditServerErrors,
+  groupEditShown,
+  type GroupEditFields,
+} from './group-edit';
 import { recurringNames } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
@@ -374,6 +384,11 @@ function closedLeave(): LeaveGroupState {
 const noLongerInGroup = (name: string) => `${name} is no longer in this Group`;
 /** An admin's change refused (403) once the Group read after it shows they're a member now. */
 const noLongerAdmin = (groupName: string) => `You’re no longer an admin of ${groupName}.`;
+/** Edit Group details once its admin is a member now (#1305): nothing more can be saved. */
+const groupEditRefusedWords = (groupName: string) =>
+  `${noLongerAdmin(groupName)} Your changes weren’t saved.`;
+/** Members' Snackbar after Edit Group details saved (#1305). */
+export const groupDetailsSaved = 'Group details saved';
 /** Members' Snackbar, which a role change and a removal share (#1253). */
 const confirmedOnMembers = (
   groupId: string,
@@ -556,6 +571,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
     memberRole: idleMemberRole(),
     memberRemoval: closedRemoval(),
     stepDown: closedStepDown(),
+    groupEdit: closedGroupEdit(),
     settlement: emptySettlement(),
     pendingPayment: null,
     keptDraft: null,
@@ -864,6 +880,26 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       (next.screen !== 'members' || next.detail.id !== next.stepDown.groupId)
     )
       next = { ...next, stepDown: closedStepDown() };
+    // Edit Group details belongs to its Group's Members page, and so does its Snackbar (#1305).
+    if (
+      next.groupEdit.groupId &&
+      (next.screen !== 'members' ||
+        next.detail.id !== next.groupEdit.groupId ||
+        next.detail.status === 'denied')
+    )
+      next = { ...next, groupEdit: closedGroupEdit() };
+    // A read meanwhile showing the admin a member leaves nothing to save: it says so (#1305).
+    const editing = next.groupEdit,
+      readForEdit = next.detail.data;
+    if (
+      ['editing', 'discard', 'error'].includes(editing.status) &&
+      readForEdit?.id === editing.groupId &&
+      !isGroupAdmin(readForEdit, next.auth.user?.id)
+    )
+      next = {
+        ...next,
+        groupEdit: { ...editing, status: 'refused', message: groupEditRefusedWords(readForEdit.name) },
+      };
     const readForStepDown = next.detail.data;
     if (
       (next.stepDown.status === 'confirm' || next.stepDown.status === 'error') &&
@@ -6391,7 +6427,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       route.screen !== 'members' ||
       snapshot.leave.status === 'leaving' ||
       snapshot.memberRemoval.status === 'removing' ||
-      snapshot.stepDown.status === 'stepping'
+      snapshot.stepDown.status === 'stepping' ||
+      snapshot.groupEdit.status === 'saving'
     )
       return;
     if (lostGroups.has(route.groupId)) {
@@ -6681,13 +6718,19 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     return { group, target };
   };
   /**
-   * Sends an admin's write to a member (#1252, #1253), then reads the Group again whatever the
+   * Sends an admin's write to a member (#1252, #1253) or to the Group's settings (#1305), then reads the Group again whatever the
    * answer, so the page shows the server's members. Null once the page was left or the session
    * ended meanwhile, or when the Group itself refused or was gone: the page then says so, and
    * `denied` resets the write's own state.
    */
   const sendMemberWrite = async (
-    write: { groupId: string; userId: string; options: RequestOptions; outdated: string[] },
+    write: {
+      groupId: string;
+      /** The member written to; none for the Group's own settings (#1305). */
+      userId?: string;
+      options: RequestOptions;
+      outdated: string[];
+    },
     owner: number,
     onPage: () => boolean,
     denied: () => void,
@@ -6697,7 +6740,9 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       answer: unknown = null;
     try {
       answer = await request(
-        `/api/groups/${write.groupId}/members/${write.userId}`,
+        write.userId
+          ? `/api/groups/${write.groupId}/members/${write.userId}`
+          : `/api/groups/${write.groupId}`,
         owner,
         write.options,
       ).finally(() => {
@@ -7123,6 +7168,183 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
   const dismissMemberRoleDone = () => {
     if (snapshot.memberRole.done !== null)
       publish({ ...snapshot, memberRole: { ...snapshot.memberRole, done: null } });
+  };
+
+  /** Changes whenever Edit Group details opens or closes, so a late answer can't reopen it. */
+  let groupEditRequest = 0;
+  /**
+   * Edit on Group details (#1305): an admin opens the edit screen on the Group's details as the
+   * page shows them. Only online, since only a save online can follow.
+   */
+  const openGroupEdit = () => {
+    const group = shownGroup(snapshot);
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      route.screen !== 'members' ||
+      !group ||
+      !isGroupAdmin(group, snapshot.auth.user?.id) ||
+      snapshot.offline.active ||
+      snapshot.groupEdit.status !== 'closed'
+    )
+      return;
+    groupEditRequest += 1;
+    const fields = groupEditFields(group);
+    publish({
+      ...snapshot,
+      groupEdit: {
+        ...closedGroupEdit(),
+        groupId: group.id,
+        status: 'editing',
+        saved: fields,
+        draft: { ...fields },
+      },
+    });
+  };
+  /** A field changed on the edit screen; nothing is sent until Save. */
+  const changeGroupEdit = (change: Partial<GroupEditFields>) => {
+    const state = snapshot.groupEdit;
+    if (!state.draft || (state.status !== 'editing' && state.status !== 'error')) return;
+    publish({
+      ...snapshot,
+      groupEdit: {
+        ...state,
+        status: 'editing',
+        draft: { ...state.draft, ...change },
+        message: null,
+        serverErrors: {},
+      },
+    });
+  };
+  /**
+   * Back, the arrow and Close on the edit screen: with unsaved edits it asks first; on that
+   * question it keeps editing. Not while saving.
+   */
+  const closeGroupEdit = () => {
+    const state = snapshot.groupEdit;
+    if (state.status === 'closed' || state.status === 'saving') return;
+    if (state.status === 'discard') return keepEditingGroup();
+    if ((state.status === 'editing' || state.status === 'error') && groupEditChanged(state)) {
+      publish({ ...snapshot, groupEdit: { ...state, status: 'discard' } });
+      return;
+    }
+    groupEditRequest += 1;
+    publish({ ...snapshot, groupEdit: closedGroupEdit() });
+  };
+  /** Keep editing on the discard question. */
+  const keepEditingGroup = () => {
+    const state = snapshot.groupEdit;
+    if (state.status === 'discard')
+      publish({ ...snapshot, groupEdit: { ...state, status: 'editing', message: null } });
+  };
+  /** Discard on the discard question: the edits go and nothing is sent. */
+  const discardGroupEdit = () => {
+    if (snapshot.groupEdit.status !== 'discard') return;
+    groupEditRequest += 1;
+    publish({ ...snapshot, groupEdit: closedGroupEdit() });
+  };
+  /** Members' Snackbar after a save went, after its time or dismissed. */
+  const dismissGroupEditDone = () => {
+    if (snapshot.groupEdit.done !== null)
+      publish({ ...snapshot, groupEdit: { ...snapshot.groupEdit, done: null } });
+  };
+  /**
+   * The Group settings write (#1305): sends only the changed fields, once, online and only when
+   * the admin asks. Whatever the answer, the Group is read again, so Members shows the server's
+   * details, never a guess; a save whose reply was lost counts once that read shows it. A failure
+   * keeps the edits and says so; nothing is queued or sent again on its own. Losing the admin role
+   * meanwhile is said, and leaves nothing to send. The Main currency ticket (#1309) reuses it.
+   */
+  const saveGroupEdit = async () => {
+    const state = snapshot.groupEdit,
+      group = shownGroup(snapshot);
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      route.screen !== 'members' ||
+      !group ||
+      group.id !== state.groupId ||
+      !state.saved ||
+      !state.draft ||
+      (state.status !== 'editing' && state.status !== 'error') ||
+      snapshot.offline.active ||
+      !isGroupAdmin(group, snapshot.auth.user?.id)
+    )
+      return;
+    const changes = groupEditChanges(state.saved, state.draft);
+    if (!Object.keys(changes).length || Object.keys(groupEditErrors(state.draft)).length) return;
+    const owner = generation,
+      attempt = ++groupEditRequest,
+      view = route,
+      groupId = group.id,
+      draft = state.draft;
+    const onPage = () => current(owner) && view === route && attempt === groupEditRequest;
+    publish({
+      ...snapshot,
+      groupEdit: { ...state, status: 'saving', message: null, serverErrors: {} },
+    });
+    const sent = await sendMemberWrite(
+      {
+        groupId,
+        options: { method: 'PATCH', body: changes },
+        // The Group, and its name and Theme in the Groups list.
+        outdated: [`group:${groupId}`, 'groups'],
+      },
+      owner,
+      onPage,
+      () => publish({ ...snapshot, groupEdit: closedGroupEdit() }),
+    );
+    if (!sent) {
+      if (current(owner) && attempt === groupEditRequest && latest().groupEdit.status === 'saving')
+        publish({ ...snapshot, groupEdit: closedGroupEdit() });
+      return;
+    }
+    const { failure, reread, replyLost, lostAdminIn } = sent;
+    if (failure === null && !reread) {
+      // The server's answer stands as the Group's read when the read after it couldn't land.
+      try {
+        const answered = parseGroup(sent.answer);
+        const verified = groupQueries.groupAnswered(groupId, sent.answer);
+        publish({
+          ...snapshot,
+          detail: { ...snapshot.detail, data: answered, refreshedAt: verified.refreshedAt },
+        });
+      } catch {
+        // Saved; the next read shows it.
+      }
+    }
+    if (failure === null || (replyLost && reread && groupEditShown(reread, changes))) {
+      publish({ ...snapshot, groupEdit: closedGroupEdit(groupDetailsSaved, groupId) });
+      return;
+    }
+    const latestState = latest().groupEdit;
+    if (lostAdminIn) {
+      publish({
+        ...snapshot,
+        groupEdit: { ...latestState, status: 'refused', message: groupEditRefusedWords(lostAdminIn) },
+      });
+      return;
+    }
+    const fields =
+      failure instanceof RequestError && failure.status === 422
+        ? groupEditServerErrors(
+            (failure.details as { details?: unknown } | undefined)?.details,
+            draft,
+          )
+        : {};
+    publish({
+      ...snapshot,
+      groupEdit: {
+        ...latestState,
+        status: 'error',
+        serverErrors: fields,
+        message: Object.keys(fields).length
+          ? 'Your changes weren’t saved. Check the fields marked.'
+          : replyLost
+            ? reread
+              ? 'The connection dropped, so your changes weren’t saved. Nothing was sent again.'
+              : `The connection dropped before ${PRODUCT_NAME} answered, so your changes may not be saved. Nothing was sent again.`
+            : `Your changes weren’t saved. ${expenseFailureMessage(failure, 'Please try again.')}`,
+      },
+    });
   };
 
   /** Needs the Group to be known, not read just now; inviting needs a connection. */
@@ -7827,6 +8049,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       case 'settlement':
         return closeSettlement();
       case 'members':
+        // Edit Group details closes first, and asks before unsaved edits go (#1305).
+        if (snapshot.groupEdit.status !== 'closed') return closeGroupEdit();
         return snapshot.leave.status === 'closed' ? closeMembers() : cancelLeaveGroup();
       case 'assistants':
         // Its Disconnect sheet closes first, and holds while disconnecting.
@@ -9380,6 +9604,13 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     changeMemberRole,
     noteMemberGone,
     dismissMemberRoleDone,
+    openGroupEdit,
+    changeGroupEdit,
+    closeGroupEdit,
+    keepEditingGroup,
+    discardGroupEdit,
+    dismissGroupEditDone,
+    saveGroupEdit,
     reviewRemoveMember,
     cancelRemoveMember,
     removeMember,

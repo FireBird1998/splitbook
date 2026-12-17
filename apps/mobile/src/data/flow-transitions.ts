@@ -1,4 +1,5 @@
 import type { ExpenseEditor } from './expense-draft';
+import type { GroupEditState } from './group-edit';
 import type { SettlementState } from './settlement';
 import type {
   GroupCreation,
@@ -118,6 +119,21 @@ export const stepDownTransitions = {
   refused: ['closed'],
   error: ['closed', 'stepping'],
 } as const satisfies Transitions<StepDownState['status']>;
+
+/**
+ * Edit Group details (#1305): Save sends the changed fields once, never again on its own. Back
+ * with unsaved edits asks first ('discard'); a failure keeps the edits ('error') for Save again;
+ * losing the admin role, at a save or in a read meanwhile, leaves nothing to send ('refused').
+ * Leaving the page, or the Group, closes it.
+ */
+export const groupEditTransitions = {
+  closed: ['editing'],
+  editing: ['closed', 'discard', 'saving', 'refused'],
+  discard: ['closed', 'editing', 'refused'],
+  saving: ['closed', 'error', 'refused'],
+  refused: ['closed'],
+  error: ['closed', 'editing', 'discard', 'saving', 'refused'],
+} as const satisfies Transitions<GroupEditState['status']>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {
