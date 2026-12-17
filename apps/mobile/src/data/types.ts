@@ -586,6 +586,8 @@ export interface MobileSnapshot {
   headerSettings: import('./header-settings').HeaderSettings | null;
   currenciesOpenFor: string | null;
   groupCurrencies: GroupCurrenciesState;
+  /** An admin's removal of an Extra currency or Main currency change there (#1309). */
+  currencyAdmin: import('./currency-admin').CurrencyAdminState;
   /**
    * The Group whose Tags screen is open over its view. Leaving that view closes it, and it stays
    * open when Android recreates the activity, which mounts the App again (#634).
