@@ -406,11 +406,12 @@ export function createTransport({
         const tagAction = /^\/api\/groups\/[a-f\d]{24}\/tag-actions(?:\/|$)/i.test(path);
         // A member route refuses an admin who lost only the admin role with the same 403 it
         // gives someone outside the Group, so the Group's own read decides (#1252).
-        // So does the Group settings write (#1305), which only an admin may make, and removing an
-        // Extra currency (#1309), likewise an admin's.
+        // So do the Group settings write (#1305) and Archive Group (#1311), which only an admin
+        // may make, and removing an Extra currency (#1309), likewise an admin's.
         const memberAction =
           /^\/api\/groups\/[a-f\d]{24}\/members\//i.test(path) ||
-          (options.method === 'PATCH' && /^\/api\/groups\/[a-f\d]{24}$/i.test(path)) ||
+          ((options.method === 'PATCH' || options.method === 'DELETE') &&
+            /^\/api\/groups\/[a-f\d]{24}$/i.test(path)) ||
           (options.method === 'DELETE' &&
             /^\/api\/groups\/[a-f\d]{24}\/currencies\/[^/?]+$/i.test(path));
         const denied =

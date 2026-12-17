@@ -16,6 +16,7 @@ import {
   currencyAdminTransitions,
   inviteTransitions,
   homeInvitationTransitions,
+  groupArchiveTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -33,6 +34,7 @@ const tables = {
   currencyAdmin: currencyAdminTransitions,
   invite: inviteTransitions,
   homeInvitations: homeInvitationTransitions,
+  groupArchive: groupArchiveTransitions,
 };
 const monitored = new Set<ReturnType<typeof monitorFlows>>();
 
@@ -48,7 +50,8 @@ export function monitorFlows(controller: MobileController) {
     currencyWrites = 0,
     invitations = 0,
     renewals = 0,
-    answers = 0;
+    answers = 0,
+    archives = 0;
   const violations: string[] = [];
   for (const command of [
     'saveExpense',
@@ -145,6 +148,15 @@ export function monitorFlows(controller: MobileController) {
       answers--;
     }
   };
+  const archiveGroup = controller.archiveGroup;
+  controller.archiveGroup = async () => {
+    archives++;
+    try {
+      return await archiveGroup();
+    } finally {
+      archives--;
+    }
+  };
   const saveHeader = controller.saveHeader;
   controller.saveHeader = async () => {
     saves++;
@@ -180,6 +192,7 @@ export function monitorFlows(controller: MobileController) {
       'currencyAdmin',
       'invite',
       'homeInvitations',
+      'groupArchive',
     ] as const) {
       const from = previous[flow].status,
         to = next[flow].status;
@@ -202,6 +215,8 @@ export function monitorFlows(controller: MobileController) {
         violations.push('invite: renewing without makeNewInviteLink');
       if (flow === 'homeInvitations' && to !== 'idle' && !answers)
         violations.push(`homeInvitations: ${to} without answerInvitation`);
+      if (to === 'archiving' && !archives)
+        violations.push('groupArchive: archiving without archiveGroup');
     }
     const headerFrom = previous.headerSettings?.status,
       headerTo = next.headerSettings?.status;

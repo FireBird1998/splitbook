@@ -89,6 +89,27 @@ describe('the public flow monitor', () => {
     );
     check.stop();
   });
+  // #1311: Archive Group is its own flow, sent only by the command that sends it.
+  it('checks the Archive Group flow: declared steps, and archiving only through its command', () => {
+    const { controller, publish } = publisher();
+    const check = monitorFlows(controller);
+    const groupArchive = controller.getSnapshot().groupArchive;
+    publish({ ...controller.getSnapshot(), groupArchive: { ...groupArchive, status: 'checking' } });
+    publish({ ...controller.getSnapshot(), groupArchive: { ...groupArchive, status: 'confirm' } });
+    publish({
+      ...controller.getSnapshot(),
+      groupArchive: { ...groupArchive, status: 'archiving' },
+    });
+    publish({ ...controller.getSnapshot(), groupArchive: { ...groupArchive, status: 'closed' } });
+    publish({ ...controller.getSnapshot(), groupArchive: { ...groupArchive, status: 'error' } });
+    expect(() => check.assertValid()).toThrow(
+      [
+        'groupArchive: archiving without archiveGroup',
+        'groupArchive: undeclared closed → error',
+      ].join('\n'),
+    );
+    check.stop();
+  });
   // #1305: Edit Group details is its own flow, saved only by the command that saves it.
   it('checks the Group edit flow: declared steps, and saving only through its command', () => {
     const { controller, publish } = publisher();

@@ -50,6 +50,12 @@ import {
 } from './invite';
 import { createHomeInvitations, emptyInvitations, invitationsOffHome } from './home-invitations';
 import { recurringNames, refusalVocabulary } from '@splitbook/shared/refusals';
+import {
+  closedGroupArchive,
+  groupArchiveFlow,
+  groupArchivedNote,
+  placeGroupArchive,
+} from './group-archive';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
 import { createAssistants, emptyAssistants } from './assistants';
@@ -590,6 +596,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
     groupEdit: closedGroupEdit(),
     invite: closedInvite(),
     homeInvitations: emptyInvitations(),
+    groupArchive: closedGroupArchive(),
     settlement: emptySettlement(),
     pendingPayment: null,
     keptDraft: null,
@@ -921,6 +928,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
         next.detail.status === 'denied')
     )
       next = { ...next, invite: closedInvite() };
+    // Archive Group's confirm belongs to its Group's Members page too (#1311).
+    next = placeGroupArchive(next);
     // A read meanwhile showing the admin a member leaves nothing to save: it says so (#1305).
     const editing = next.groupEdit,
       readForEdit = next.detail.data;
@@ -6606,7 +6615,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       snapshot.leave.status === 'leaving' ||
       snapshot.memberRemoval.status === 'removing' ||
       snapshot.stepDown.status === 'stepping' ||
-      snapshot.groupEdit.status === 'saving'
+      snapshot.groupEdit.status === 'saving' ||
+      snapshot.groupArchive.status === 'archiving'
     )
       return;
     if (lostGroups.has(route.groupId)) {
@@ -6877,6 +6887,68 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     leaveRequest += 1;
     await closeMembersOnto(groupId, check, { leave: closedLeave() });
   };
+
+  /**
+   * Archive Group (#1311): its commands live in `group-archive.ts`. Once archived, the Group goes
+   * from this phone by the path a Group another member archived takes, so its saved copies, Home
+   * cards and widget parts go as they do on any phone that reads it archived.
+   */
+  const groupArchive = groupArchiveFlow({
+    latest,
+    publish: (value) => publish({ ...snapshot, groupArchive: value }),
+    generation: () => generation,
+    current,
+    shownGroup: () => (route.screen === 'members' ? shownGroup(snapshot) : null),
+    onPage: (groupId) => route.screen === 'members' && route.groupId === groupId,
+    online: () => !snapshot.offline.active,
+    kept: keptForGroup,
+    send: (groupId, owner) =>
+      request(`/api/groups/${groupId}`, owner, { method: 'DELETE' }).finally(() => {
+        // Whatever the answer, the Group, the Groups list and Home may have changed.
+        if (current(owner))
+          invalidateReads(`group:${groupId}`, `balances:${groupId}`, 'groups', 'home');
+      }),
+    reread: async (groupId, owner, wanted) => {
+      const read = await readMembersGroup(groupId, owner, { fresh: true, wanted });
+      // Offline, the read answers from this phone's saved copy: not the server's word (#1262).
+      return queryClient.getQueryData<Envelope>(groupKey(account(), groupId))?.source === 'network'
+        ? read
+        : null;
+    },
+    archived: async (groupId, name, owner, draft, showing) => {
+      // Its draft goes with it, as on leaving; a failure only leaves it unlisted on this device.
+      const lease = accountStorage(),
+        drafts = dependencies.expenseDrafts;
+      if (draft && lease && drafts)
+        await lease.write(() => drafts.remove(lease.accountId, groupId)).catch(() => undefined);
+      if (!current(owner)) return;
+      const kept = {
+        keptDraft: snapshot.keptDraft?.groupId === groupId ? null : snapshot.keptDraft,
+        pendingPayment:
+          snapshot.pendingPayment?.groupId === groupId ? null : snapshot.pendingPayment,
+      };
+      if (showing)
+        // Home opens before the Group is forgotten, so the page just left never shows it lost.
+        navigate(home, {
+          ...kept,
+          financial: emptyFinancial(),
+          groupArchive: closedGroupArchive(),
+          homeSnackbar: { message: groupArchivedNote(name) },
+        });
+      else publish({ ...snapshot, ...kept });
+      try {
+        await forgetGroup(groupId, 403, owner, true, true);
+      } catch {
+        return;
+      }
+      if (!showing || !current(owner)) return;
+      // Forgetting the Group made Home read its list and figures again: wait for both.
+      await homeQueries.settle(owner);
+    },
+    showCheck: (groupId, check) =>
+      closeMembersOnto(groupId, check, { groupArchive: closedGroupArchive() }),
+    product: PRODUCT_NAME,
+  });
 
   /** The member an admin is about to act on, as the page shows them: null when no admin may. */
   const actingOn = (userId: string) => {
@@ -8547,6 +8619,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
         if (snapshot.groupEdit.status !== 'closed') return closeGroupEdit();
         // The Invite sheet's top-most sheet closes first (#1307).
         if (snapshot.invite.status !== 'closed') return closeInvite();
+        // Archive Group's confirm closes first, and holds while archiving (#1311).
+        if (snapshot.groupArchive.status !== 'closed') return groupArchive.cancel();
         return snapshot.leave.status === 'closed' ? closeMembers() : cancelLeaveGroup();
       case 'profile':
         // Unsaved changes ask first; nothing closes while saving (#1306).
@@ -10476,6 +10550,10 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     cancelStepDown,
     stepDown,
     showLeaveCheck,
+    reviewArchiveGroup: groupArchive.review,
+    cancelArchiveGroup: groupArchive.cancel,
+    archiveGroup: groupArchive.archive,
+    showArchiveCheck: groupArchive.showCheck,
     accountStorage,
     openSettlements,
     openRecordPayment,

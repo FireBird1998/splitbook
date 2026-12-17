@@ -2312,3 +2312,46 @@ it('does not reconfirm an archived eviction with only Tags after a restart and t
     phone.dispose();
   }
 });
+
+it('retires a Group an admin archives on this phone as any phone retires an archived one (#1311)', async () => {
+  const server = fakeSplitbook(),
+    environment = 'archive-group-1311',
+    group = server.world.groups[0],
+    groupId = group._id,
+    accountId = server.world.people.alex.id,
+    store = createWidgetsStore(environment),
+    adapter = createWidgetsNative(environment);
+  for (const member of group.members) if (member.user._id === accountId) member.role = 'admin';
+  let archived = false;
+  server.reply('DELETE', `/api/groups/${groupId}`, () => {
+    archived = true;
+    return Response.json({ status: 200, data: { message: 'Group archived' } });
+  });
+  server.reply('GET', '/api/groups', () =>
+    archived ? Response.json({ status: 200, data: [] }) : undefined,
+  );
+  server.reply('GET', `/api/groups/${groupId}`, () =>
+    archived ? Response.json({ status: 200, data: { ...group, isArchived: true } }) : undefined,
+  );
+  const phone = testPhone(server, {
+    now: homeTime,
+    parts: { widgets: { ...adapter, redraw: async () => {} } },
+  });
+  try {
+    const app = phone.open();
+    await app.signIn('alex');
+    await app.openGroup(groupId);
+    await vi.waitFor(async () =>
+      expect((await store.read()).copy?.groups?.[groupId]?.archived).toBe(false),
+    );
+    app.openMembers();
+    await app.reviewArchiveGroup();
+    await app.archiveGroup();
+    expect(app.getSnapshot().homeSnackbar).toEqual({ message: 'Maple House was archived' });
+    await vi.waitFor(async () =>
+      expect((await store.read()).copy?.groups?.[groupId]?.archived).toBe(true),
+    );
+  } finally {
+    phone.dispose();
+  }
+});

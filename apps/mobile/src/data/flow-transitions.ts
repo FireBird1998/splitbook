@@ -1,5 +1,6 @@
 import type { CurrencyAdminState } from './currency-admin';
 import type { ExpenseEditor } from './expense-draft';
+import type { GroupArchiveState } from './group-archive';
 import type { GroupEditState } from './group-edit';
 import type { InviteState } from './invite';
 import type { InvitationAnswerStatus } from './home-invitations';
@@ -179,6 +180,21 @@ export const homeInvitationTransitions = {
   joining: ['idle'],
   declining: ['idle'],
 } as const satisfies Transitions<InvitationAnswerStatus>;
+/**
+ * Archive Group (#1311): asked first, after this phone is checked for unsaved work; sent once,
+ * never again on its own. Losing the admin role, at the send or in a read meanwhile, leaves
+ * nothing to send ('refused'); a failure or a dropped request offers it again ('error'). Leaving
+ * the page, or the Group going, closes it.
+ */
+export const groupArchiveTransitions = {
+  closed: ['checking'],
+  checking: ['closed', 'confirm', 'blocked', 'refused'],
+  confirm: ['closed', 'archiving', 'refused'],
+  archiving: ['closed', 'blocked', 'refused', 'error'],
+  blocked: ['closed', 'refused'],
+  refused: ['closed'],
+  error: ['closed', 'archiving', 'refused'],
+} as const satisfies Transitions<GroupArchiveState['status']>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {
