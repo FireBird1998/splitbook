@@ -2,6 +2,7 @@ import { NotificationSettings, type NotificationSettingsProps } from './notifica
 import { ActivityIndicator, Pressable, View } from 'react-native';
 import type { SessionUser } from '../data';
 import type { AppearanceMode } from '../data/appearance';
+import { profileNeedsConnection } from '../data/profile';
 import { parseWebOrigin } from '../web-origin';
 import {
   Banner,
@@ -49,6 +50,8 @@ export interface SettingsScreenProps {
   onSignOut: () => void;
   /** Account's Connected assistants, given where the server has assistants switched on (#622). */
   onOpenAssistants?: () => void;
+  /** Your name opens Your profile (#1306). It reads and saves online, so offline it waits. */
+  profile?: { onOpen: () => void; offline: boolean };
 }
 
 const appearances: Array<{
@@ -96,8 +99,10 @@ export function SettingsScreen({
   onOpenWeb,
   onSignOut,
   onOpenAssistants,
+  profile,
 }: SettingsScreenProps) {
   const theme = useTheme();
+  const profileTap = useTap();
   // Settings is short enough not to scroll: a drag that starts on a choice never picks it (#665).
   const appearanceTap = useTap();
   const preferenceBusy = preferenceStatus === 'loading' || preferenceStatus === 'saving';
@@ -214,17 +219,49 @@ export function SettingsScreen({
       <View style={{ gap: 6 }}>
         <SectionHeader title="Account" />
         <Card>
-          <View style={row}>
-            <CompactAvatar name={user.name} />
-            <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
-              <CompactText weight="semibold" accessibilityRole="header">
-                {user.name}
-              </CompactText>
-              <CompactText selectable variant="small" tone="secondary">
-                {user.email}
-              </CompactText>
+          {profile ? (
+            // Board RelAProfile: your name, with a chevron, opens Your profile.
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Your profile, ${user.name}, ${user.email}`}
+              accessibilityHint={
+                profile.offline
+                  ? profileNeedsConnection
+                  : 'Change your name or your preferred currency'
+              }
+              accessibilityState={{ disabled: profile.offline }}
+              disabled={profile.offline}
+              {...profileTap.on(profile.onOpen)}
+              style={({ pressed }) => [
+                row,
+                {
+                  backgroundColor: pressed && !profileTap.dragged ? theme.surfaceMuted : undefined,
+                  opacity: profile.offline ? 0.6 : 1,
+                },
+              ]}
+            >
+              <CompactAvatar name={user.name} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <CompactText weight="semibold">{user.name}</CompactText>
+                <CompactText variant="small" tone="secondary">
+                  {user.email}
+                </CompactText>
+              </View>
+              <Icon name="chevron-forward" size={18} />
+            </Pressable>
+          ) : (
+            <View style={row}>
+              <CompactAvatar name={user.name} />
+              <View style={{ flex: 1, minWidth: 0, gap: 1 }}>
+                <CompactText weight="semibold" accessibilityRole="header">
+                  {user.name}
+                </CompactText>
+                <CompactText selectable variant="small" tone="secondary">
+                  {user.email}
+                </CompactText>
+              </View>
             </View>
-          </View>
+          )}
           {onOpenAssistants ? (
             <>
               <Divider inset={58} />
@@ -238,6 +275,13 @@ export function SettingsScreen({
             </>
           ) : null}
         </Card>
+        {profile ? (
+          <CompactText variant="small" tone="secondary" style={{ paddingHorizontal: 2 }}>
+            {profile.offline
+              ? profileNeedsConnection
+              : 'Tap your name to change it or your preferred currency.'}
+          </CompactText>
+        ) : null}
       </View>
 
       <View style={{ gap: 6 }}>
@@ -266,7 +310,8 @@ export function SettingsScreen({
         <Card padded>
           <View style={{ gap: 10 }}>
             <CompactText variant="small" tone="secondary">
-              Change roles or remove Group members in the connected web app.
+              Export a statement, set up recurring Expenses or see Insights in the connected web
+              app.
             </CompactText>
             <CompactButton
               label={`Open ${PRODUCT_NAME} web`}

@@ -415,6 +415,14 @@ The schedule is `0 18 * * *` UTC in `apps/web/vercel.json`. Production needs the
 }
 ```
 
+Both fields are optional; the name is trimmed and 1 to 100 characters, the currency one of the
+supported codes (`updateProfileSchema`). A refusal is a 422 `VALIDATION_ERROR` with each field's
+words in `details`. The answer is the updated profile, as `GET` gives it. The web's Settings and
+Android's Your profile (#1306) call it; both read `GET` for New Group's preferred currency.
+Members' names are read from the account wherever they are shown, so a new name appears in every
+Group's member list at its next read; Android's session check (`/api/auth/get-session`) reads the
+account too, as it sends no cookie cache.
+
 ### GET /api/user/assistant-groups
 
 The member's Groups, as the approval page and an assistant's own page list them

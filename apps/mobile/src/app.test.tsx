@@ -1030,7 +1030,10 @@ describe('App Settings sign-out', () => {
     const app = await renderApp();
     await app.press('Account and settings');
     const panel = app.text();
-    expect(panel).toContain('Change roles or remove Group members in the connected web app.');
+    expect(panel).toContain(
+      'Export a statement, set up recurring Expenses or see Insights in the connected web app.',
+    );
+    expect(panel).not.toContain('Change roles or remove Group members');
     expect(panel).not.toContain('Tags in the connected web app');
   });
 
@@ -3576,6 +3579,35 @@ describe('Account → Connected assistants (#622)', () => {
     expect(shown).toContain('Connected assistants aren’t saved on this phone.');
     expect(shown).toContain('You’re offline');
     expect(shown).not.toContain('was saved on this device');
+  });
+});
+
+describe('Account → Your profile (#1306)', () => {
+  it('opens from your name, asks before Back drops a change, and saves to Settings with a Snackbar', async () => {
+    const app = await renderApp();
+    await app.press('Account and settings');
+    expect(app.text()).toContain('Tap your name to change it or your preferred currency.');
+    expect(app.text()).not.toContain('Change roles or remove Group members');
+    await app.press('Your profile, Sam Chen');
+    expect(app.text()).toContain('Your profile');
+    expect(app.text()).toContain('Shown to everyone in your Groups.');
+    expect(app.pressable('Save').props.accessibilityState).toMatchObject({ disabled: true });
+
+    await app.type('Display name', 'Sam C.');
+    expect(app.pressable('Save').props.accessibilityState).toMatchObject({ disabled: false });
+    // Back with a change asks; Keep editing keeps it.
+    expect(await app.androidBack()).toBe(true);
+    expect(app.asked().title).toBe('Discard your changes?');
+    await app.answer('cancel');
+    expect(app.asking()).toBe(false);
+    expect(app.controller.getSnapshot().profile.draft.name).toBe('Sam C.');
+
+    await app.press('Save');
+    await settle(Promise.resolve());
+    const shown = app.text();
+    expect(app.controller.getSnapshot().screen).toBe('settings');
+    expect(shown).toContain('Profile saved');
+    expect(shown).toContain('Sam C.');
   });
 });
 

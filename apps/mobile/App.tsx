@@ -85,6 +85,8 @@ import { SettingsScreen, signOutClears, signOutInterruptedSave } from './src/ui/
 import { SpendingCard } from './src/ui/spending-card';
 import { SpendingScreen } from './src/ui/spending-screen';
 import { AssistantsSnackbar, ConnectedAssistants } from './src/ui/connected-assistants';
+import { ProfileRoute, ProfileSnackbar } from './src/ui/profile-screen';
+import { useConnected } from './src/ui/use-connected';
 import { ControllerExpenseEditor } from './src/ui/controller-expense-editor';
 import { useMobileSnapshot, sameSelection } from './src/ui/use-mobile-snapshot';
 import { scrollToShow } from './src/ui/scroll';
@@ -288,6 +290,13 @@ function SplitBook() {
     return (
       <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
         <MembersScreen />
+      </SafeAreaView>
+    );
+  // Account → Your profile, over Settings (#1306).
+  if (configurationReady && authenticated && state.screen === 'profile')
+    return (
+      <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
+        <ProfileRoute controller={controller} />
       </SafeAreaView>
     );
   // Settings, Create Group and an invitation, which also opens before sign-in once the session
@@ -611,6 +620,7 @@ function TaskScreen() {
       groups: snapshot.groups,
       offline: snapshot.offline,
       assistants: snapshot.assistants,
+      profileSnackbar: snapshot.profile.snackbar,
       notifications: snapshot.notifications,
       feedback: refreshFeedback(snapshot),
     }),
@@ -623,6 +633,7 @@ function TaskScreen() {
   const [confirm, confirmation] = useConfirm();
   const preference = useSyncExternalStore(appearance.subscribe, appearance.getSnapshot);
   const spending = useSyncExternalStore(spendingByDay.subscribe, spendingByDay.getSnapshot);
+  const connected = useConnected();
   const feedback = state.feedback;
   const scroll = useRef<ScrollViewInstance>(null);
   const scrollContent = useRef<ViewInstance>(null);
@@ -775,6 +786,10 @@ function TaskScreen() {
               onOpenAssistants={
                 state.assistants.available === true ? controller.openAssistants : undefined
               }
+              profile={{
+                onOpen: controller.openProfile,
+                offline: state.offline.active || !connected,
+              }}
               onOpenWeb={() => {
                 void Linking.openURL(new URL('/settings', environment.webOrigin).href).catch(() => {
                   native.alert('Couldn’t open web settings', 'Check your browser and try again.');
@@ -859,6 +874,12 @@ function TaskScreen() {
           )}
         </ScrollView>
       </KeyboardAvoidingView>
+      {state.screen === 'settings' && state.profileSnackbar ? (
+        <ProfileSnackbar
+          message={state.profileSnackbar}
+          onDismiss={controller.dismissProfileSnackbar}
+        />
+      ) : null}
       {state.screen === 'assistants' && state.assistants.snackbar ? (
         <AssistantsSnackbar
           message={state.assistants.snackbar}
@@ -1040,7 +1061,7 @@ const HomeScreen = memo(function HomeScreen() {
           newGroupLabel={state.creation.draft.name ? 'Continue Group form' : 'New Group'}
           offline={state.offline.active}
           disabled={checking}
-          onNewGroup={() => void controller.startCreate()}
+          onNewGroup={controller.startCreate}
           onOpen={openGroup}
           onRetry={refresh}
         />

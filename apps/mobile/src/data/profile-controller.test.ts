@@ -14,7 +14,9 @@ function fixture() {
   const controller = phone.open();
   /** The profile writes sent, as their bodies. */
   const patches = () =>
-    server.requests.filter((r) => r.method === 'PATCH' && r.path === profilePath).map((r) => r.body);
+    server.requests
+      .filter((r) => r.method === 'PATCH' && r.path === profilePath)
+      .map((r) => r.body);
   const sent = (method: string, path: string) =>
     server.requests.filter((r) => r.method === method && r.url.pathname === path).length;
   return { server, phone, controller, patches, sent };
@@ -254,7 +256,8 @@ describe('a new Group starts in the preferred currency (#1306)', () => {
     const f = fixture();
     f.server.world.preferredCurrency[alexId] = 'EUR';
     await f.controller.signIn('alex');
-    await f.controller.startCreate();
+    f.controller.startCreate();
+    await f.controller.preferredCurrencySettled();
     expect(f.controller.getSnapshot().creation.draft.defaultCurrency).toBe('EUR');
   });
 
@@ -264,7 +267,8 @@ describe('a new Group starts in the preferred currency (#1306)', () => {
     f.controller.editProfile({ preferredCurrency: 'JPY' });
     await f.controller.saveProfile();
     await f.controller.back();
-    await f.controller.startCreate();
+    f.controller.startCreate();
+    await f.controller.preferredCurrencySettled();
     expect(f.controller.getSnapshot().creation.draft.defaultCurrency).toBe('JPY');
   });
 
@@ -273,7 +277,8 @@ describe('a new Group starts in the preferred currency (#1306)', () => {
     f.server.world.preferredCurrency[alexId] = 'EUR';
     await f.controller.signIn('alex');
     const held = f.server.hold('GET', profilePath);
-    const starting = f.controller.startCreate();
+    f.controller.startCreate();
+    const starting = f.controller.preferredCurrencySettled();
     await held.arrived;
     f.controller.updateCreation({ defaultCurrency: 'USD' });
     held.release();
@@ -281,7 +286,8 @@ describe('a new Group starts in the preferred currency (#1306)', () => {
     expect(f.controller.getSnapshot().creation.draft.defaultCurrency).toBe('USD');
     // Nor on a later visit to the same form.
     await f.controller.back();
-    await f.controller.startCreate();
+    f.controller.startCreate();
+    await f.controller.preferredCurrencySettled();
     expect(f.controller.getSnapshot().creation.draft.defaultCurrency).toBe('USD');
   });
 
@@ -289,7 +295,8 @@ describe('a new Group starts in the preferred currency (#1306)', () => {
     const f = fixture();
     await f.controller.signIn('alex');
     f.server.reply('GET', profilePath, () => Response.json({}, { status: 500 }), { once: true });
-    await f.controller.startCreate();
+    f.controller.startCreate();
+    await f.controller.preferredCurrencySettled();
     expect(f.controller.getSnapshot().creation.draft.defaultCurrency).toBe('INR');
   });
 });

@@ -195,9 +195,7 @@ export function createProfile(session: ProfileSession) {
     let answer: Profile;
     try {
       answer = learn(
-        parseProfile(
-          await session.request(profilePath, owner, { method: 'PATCH', body: changes }),
-        ),
+        parseProfile(await session.request(profilePath, owner, { method: 'PATCH', body: changes })),
       );
     } catch (error) {
       if (error instanceof Superseded || !session.current(owner)) return false;

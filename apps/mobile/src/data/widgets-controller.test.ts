@@ -865,7 +865,8 @@ it.each(
     }
     if (task === 'To review') await c.openToReview(groupId);
     if (task === 'Group form') {
-      await c.startCreate();
+      c.startCreate();
+      await c.preferredCurrencySettled();
       c.updateCreation({ name: 'Unfinished Group' });
     }
     if (task === 'Tags') c.openTags(groupId);
@@ -917,7 +918,7 @@ it.each(['sign out', 'account change'] as const)(
     const f = fixture(),
       c = f.make();
     await c.signIn('alex');
-    await c.startCreate();
+    c.startCreate();
     await c.openWidget('home');
     const owner = c.getSnapshot().heldNotification!;
     if (action === 'sign out') await c.signOut();

@@ -1544,7 +1544,8 @@ describe('Home after Create Group (#283)', () => {
     const f = fixture();
     const controller = f.create();
     await controller.signIn('alex');
-    await controller.startCreate();
+    controller.startCreate();
+    await controller.preferredCurrencySettled();
     controller.updateCreation({ name: 'Zed Club', category: 'home' });
     let sent = f.calls.length;
     await controller.createGroup();
@@ -1575,7 +1576,7 @@ describe('Home after Create Group (#283)', () => {
     await settle();
     // Ten seconds on, Alex creates Zed Club, the server confirms it, and Alex stays on it.
     later(10_000);
-    await first.startCreate();
+    first.startCreate();
     first.updateCreation({ name: 'Zed Club' });
     await first.createGroup();
     expect(first.getSnapshot()).toMatchObject({
@@ -1647,7 +1648,7 @@ describe('Home after Create Group (#283)', () => {
     const f = fixture();
     const controller = f.create();
     await controller.signIn('alex');
-    await controller.startCreate();
+    controller.startCreate();
     controller.updateCreation({ name: 'Zed Club' });
     const balances = f.hold(`/api/groups/${zedId}/balances`);
     const sent = f.calls.length;
@@ -1671,7 +1672,7 @@ describe('Home after Create Group (#283)', () => {
     const controller = f.create();
     await controller.signIn('alex');
     await settle();
-    await controller.startCreate();
+    controller.startCreate();
     controller.updateCreation({ name: 'Zed Club' });
     const balances = f.hold(`/api/groups/${zedId}/balances`);
     const sent = f.calls.length;
@@ -1703,7 +1704,8 @@ describe('Home after Create Group (#283)', () => {
     await settle();
     const saved = structuredClone([...f.rows, ...f.disk]);
     f.server.refuseCreate = 422;
-    await controller.startCreate();
+    controller.startCreate();
+    await controller.preferredCurrencySettled();
     controller.updateCreation({ name: 'Zed Club' });
     const sent = f.calls.length;
     await controller.createGroup();

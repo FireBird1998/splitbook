@@ -6408,15 +6408,16 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     else await readFinancial('balances');
   };
 
-  /** Settles once the preferred currency was read, or couldn't be. */
-  const startCreate = async () => {
+  /** New Group's read of the preferred currency, which tests wait for. */
+  let preferredCurrencyRead: Promise<void> = Promise.resolve();
+  const startCreate = () => {
     if (snapshot.auth.status !== 'authenticated') return;
     const owner = generation;
     navigate({ screen: 'create' });
     // A new Group starts in the member's preferred currency, as on the web (#1306): as last known
     // at once, then as the server says it, while the member hasn't chosen one.
     startPreferredCurrency(profileData.knownPreferredCurrency());
-    return profileData.preferredCurrency(owner).then((code) => {
+    preferredCurrencyRead = profileData.preferredCurrency(owner).then((code) => {
       if (current(owner) && route.screen === 'create') startPreferredCurrency(code);
     });
   };
@@ -9542,7 +9543,7 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     }
     // To review is Home's first card. Returning Home exposes it without a new screen.
     if (target === 'create-group') {
-      void startCreate();
+      startCreate();
       return;
     }
     await showHome();
@@ -9675,6 +9676,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     signIn,
     signInWithGoogle,
     startCreate,
+    /** Settles once New Group's read of the preferred currency has (#1306). */
+    preferredCurrencySettled: () => preferredCurrencyRead,
     openSettings,
     receiveNotification,
     tapNotification,

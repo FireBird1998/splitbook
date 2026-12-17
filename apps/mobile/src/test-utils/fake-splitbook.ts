@@ -553,7 +553,9 @@ export function fakeSplitbook() {
             {
               error: 'Validation error',
               code: 'VALIDATION_ERROR',
-              details: [{ path: ['name'], message: name ? 'Name is too long' : 'Name is required' }],
+              details: [
+                { path: ['name'], message: name ? 'Name is too long' : 'Name is required' },
+              ],
               status: 422,
             },
             { status: 422 },
