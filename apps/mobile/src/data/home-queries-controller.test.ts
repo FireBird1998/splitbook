@@ -1545,6 +1545,7 @@ describe('Home after Create Group (#283)', () => {
     const controller = f.create();
     await controller.signIn('alex');
     controller.startCreate();
+    await controller.preferredCurrencySettled();
     controller.updateCreation({ name: 'Zed Club', category: 'home' });
     let sent = f.calls.length;
     await controller.createGroup();
@@ -1704,6 +1705,7 @@ describe('Home after Create Group (#283)', () => {
     const saved = structuredClone([...f.rows, ...f.disk]);
     f.server.refuseCreate = 422;
     controller.startCreate();
+    await controller.preferredCurrencySettled();
     controller.updateCreation({ name: 'Zed Club' });
     const sent = f.calls.length;
     await controller.createGroup();

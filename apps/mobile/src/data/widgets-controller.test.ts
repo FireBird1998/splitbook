@@ -866,6 +866,7 @@ it.each(
     if (task === 'To review') await c.openToReview(groupId);
     if (task === 'Group form') {
       c.startCreate();
+      await c.preferredCurrencySettled();
       c.updateCreation({ name: 'Unfinished Group' });
     }
     if (task === 'Tags') c.openTags(groupId);

@@ -253,6 +253,8 @@ async function verify() {
     });
     ownNames.add(householdName);
     alex.controller.startCreate();
+    // New Group reads the preferred currency (#1306); it lands before the create is sent.
+    await alex.controller.preferredCurrencySettled();
     alex.controller.updateCreation({
       name: householdName,
       description: 'Fictional native invitation verification.',
@@ -670,6 +672,8 @@ async function verify() {
 
     ownNames.add(uncertainName);
     alex.controller.startCreate();
+    // New Group reads the preferred currency (#1306); it lands before the create is sent.
+    await alex.controller.preferredCurrencySettled();
     alex.controller.updateCreation({
       name: uncertainName,
       description: 'Response lost after a real server commit.',
@@ -742,6 +746,8 @@ async function verify() {
 
     ownNames.add(resendName);
     alex.controller.startCreate();
+    // New Group reads the preferred currency (#1306); it lands before the create is sent.
+    await alex.controller.preferredCurrencySettled();
     alex.controller.updateCreation({
       name: resendName,
       description: 'An identical request resent after its response was lost.',
@@ -774,6 +780,8 @@ async function verify() {
     // the same details reuses the stored key.
     ownNames.add(restartName);
     alex.controller.startCreate();
+    // New Group reads the preferred currency (#1306); it lands before the create is sent.
+    await alex.controller.preferredCurrencySettled();
     alex.controller.updateCreation({
       name: restartName,
       description: 'Response lost after a real server commit, then the app restarted.',

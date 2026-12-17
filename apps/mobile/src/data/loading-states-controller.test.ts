@@ -1499,6 +1499,7 @@ describe('a new Group opens ready (#189)', () => {
     const controller = f.create();
     await controller.signIn('alex');
     controller.startCreate();
+    await controller.preferredCurrencySettled();
     controller.updateCreation({ name: 'Cabin Weekend' });
     const sent = sentFrom(f);
     await controller.createGroup();

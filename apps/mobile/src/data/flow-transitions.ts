@@ -164,3 +164,15 @@ export const headerSettingsTransitions = {
   saving: ['editing', 'error'],
   error: ['editing', 'saving', 'error'],
 } as const;
+
+/**
+ * Your profile (#1306): read when it opens, then edited and saved. A Save is sent once; its
+ * failure returns to editing with the reason, and only Save sends again. Leaving closes it.
+ */
+export const profileTransitions = {
+  closed: ['loading'],
+  loading: ['closed', 'editing', 'error'],
+  error: ['closed', 'loading'],
+  editing: ['closed', 'saving'],
+  saving: ['closed', 'editing'],
+} as const satisfies Transitions<import('./profile').ProfileState['status']>;

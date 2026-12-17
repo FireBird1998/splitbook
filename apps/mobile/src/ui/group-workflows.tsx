@@ -1,7 +1,6 @@
 import type { ViewInstance, TextInputInstance } from 'react-native';
 import { memo, useEffect, useRef, useState, type Ref } from 'react';
-import { Modal, Pressable, ScrollView, TextInput, View, type TextInputProps } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
+import { Pressable, TextInput, View, type TextInputProps } from 'react-native';
 import { CURRENCIES, getCurrency } from '@splitbook/shared/currency';
 import { GROUP_THEME_LIST, getGroupTheme } from '@splitbook/shared/group-themes';
 import { MAX_EXTRA_CURRENCIES } from '@splitbook/shared/group-currencies';
@@ -13,17 +12,15 @@ import {
   Card,
   CompactButton,
   CompactText,
-  Divider,
   LinearProgress,
   SectionHeader,
   TileGrid,
-  TopBar,
   denseHitSlop,
   radius,
   touch,
   useTap,
 } from './compact';
-import { useHeldUpdateModalNotice } from './held-update-surface';
+import { CurrencyPicker, matchCurrencies } from './currency-picker';
 import { savingNeedsConnection } from './offline-notice';
 import { useStartWhileUnfocused } from './start-while-unfocused';
 import { Copy, Icon } from './primitives';
@@ -184,11 +181,9 @@ export function GroupCreateForm({
   const nameStart = useStartWhileUnfocused(() => onLeaveField('name'));
   // The main currency, or a new Trip's extra currency (#723), chosen from the same list.
   const [choosing, setChoosing] = useState<'main' | 'extra' | null>(null);
-  const heldNotice = useHeldUpdateModalNotice(choosing !== null);
   // A drag that starts on the field or on a currency never presses it (#684): one for the form,
   // one for the list over it.
   const fieldTap = useTap();
-  const currencyTap = useTap();
   const [currencySearch, setCurrencySearch] = useState('');
   const locked = busy || uncertain;
   const creating = `Sending this Group. Keep this screen open until ${PRODUCT_NAME} confirms it.`;
@@ -200,9 +195,7 @@ export function GroupCreateForm({
   const adding = choosing === 'extra';
   const matchingCurrencies = adding
     ? addableCurrencies([draft.defaultCurrency, ...extras], currencySearch)
-    : CURRENCIES.filter((item) =>
-        `${item.code} ${item.name}`.toLowerCase().includes(currencySearch.trim().toLowerCase()),
-      );
+    : matchCurrencies(CURRENCIES, currencySearch);
   const chip = (pressed: boolean, added: boolean) => ({
     minHeight: touch.dense,
     opacity: locked || (!added && full) ? 0.5 : 1,
@@ -525,79 +518,18 @@ export function GroupCreateForm({
         </CompactText>
       </View>
 
-      <Modal
+      <CurrencyPicker
         visible={choosing !== null}
-        animationType="slide"
-        onRequestClose={() => setChoosing(null)}
-      >
-        <SafeAreaView style={{ flex: 1, backgroundColor: theme.bg }}>
-          <TopBar
-            title={adding ? 'Add a currency' : 'Choose currency'}
-            actions={
-              <CompactButton label="Done" variant="text" dense onPress={() => setChoosing(null)} />
-            }
-          />
-          <View style={{ paddingHorizontal: 16, paddingBottom: 12 }}>
-            <Field
-              label="Search currencies"
-              value={currencySearch}
-              onChangeText={setCurrencySearch}
-              placeholder="Currency name or code"
-              autoCorrect={false}
-              autoCapitalize="none"
-              returnKeyType="done"
-            />
-          </View>
-          <ScrollView
-            keyboardShouldPersistTaps="handled"
-            contentContainerStyle={{ paddingHorizontal: 16, paddingBottom: 24 }}
-          >
-            {matchingCurrencies.length ? (
-              <Card>
-                {matchingCurrencies.map((item, index) => (
-                  <View key={item.code}>
-                    {index > 0 ? <Divider /> : null}
-                    <Pressable
-                      accessibilityRole={adding ? 'button' : 'radio'}
-                      accessibilityLabel={`${item.code}, ${item.name}`}
-                      accessibilityState={
-                        adding ? undefined : { checked: item.code === draft.defaultCurrency }
-                      }
-                      {...currencyTap.on(() => {
-                        onChange(
-                          adding
-                            ? { extraCurrencies: [...extras, item.code] }
-                            : { defaultCurrency: item.code },
-                        );
-                        setChoosing(null);
-                      })}
-                      style={({ pressed }) => ({
-                        minHeight: 56,
-                        paddingVertical: 8,
-                        paddingHorizontal: 14,
-                        flexDirection: 'row',
-                        alignItems: 'center',
-                        gap: 12,
-                        backgroundColor:
-                          pressed && !currencyTap.dragged ? theme.surfaceMuted : undefined,
-                      })}
-                    >
-                      <CompactText style={{ fontFamily: fonts.mono }}>{item.code}</CompactText>
-                      <CompactText style={{ flex: 1 }}>{item.name}</CompactText>
-                      {!adding && item.code === draft.defaultCurrency && (
-                        <Icon name="checkmark" color={theme.brand.main} />
-                      )}
-                    </Pressable>
-                  </View>
-                ))}
-              </Card>
-            ) : (
-              <CompactText tone="secondary">No currencies match your search.</CompactText>
-            )}
-          </ScrollView>
-          {heldNotice}
-        </SafeAreaView>
-      </Modal>
+        title={adding ? 'Add a currency' : 'Choose currency'}
+        currencies={matchingCurrencies}
+        search={currencySearch}
+        onSearch={setCurrencySearch}
+        selected={adding ? null : draft.defaultCurrency}
+        onChoose={(code) =>
+          onChange(adding ? { extraCurrencies: [...extras, code] } : { defaultCurrency: code })
+        }
+        onClose={() => setChoosing(null)}
+      />
     </View>
   );
 }
