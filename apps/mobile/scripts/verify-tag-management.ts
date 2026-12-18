@@ -8,37 +8,38 @@ import {
   tagSnapshotSchema,
 } from '@splitbook/shared/tag-management';
 import { createMobileController } from '../src/data';
-import { FixtureActor, samId } from './financial-view-fixtures';
+import { FixtureActor, alexId, samId } from './financial-view-fixtures';
 import { localOrigin } from './verification-origin';
 import { reportVerifierFailure } from './verify-report';
 
 /** The same memory survives two controllers, as device stores survive a process restart. */
+const memory = () => {
+  const rows = new Map<string, unknown>();
+  return {
+    load: async (accountId: string, id: string) =>
+      structuredClone(rows.get(`${accountId}:${id}`) ?? null),
+    save: async (accountId: string, id: string, value: unknown) => {
+      rows.set(`${accountId}:${id}`, structuredClone(value));
+    },
+    remove: async (accountId: string, id: string) => {
+      rows.delete(`${accountId}:${id}`);
+    },
+    clear: async () => {
+      rows.clear();
+    },
+    keys: async (accountId: string) =>
+      [...rows.keys()]
+        .filter((key) => key.startsWith(`${accountId}:`))
+        .map((key) => key.slice(accountId.length + 1)),
+  };
+};
+
 async function verifyAndroidRestart(
   origin: string,
   groupId: string,
   actor: FixtureActor,
   other: FixtureActor,
 ) {
-  const memory = () => {
-    const rows = new Map<string, unknown>();
-    return {
-      load: async (accountId: string, id: string) =>
-        structuredClone(rows.get(`${accountId}:${id}`) ?? null),
-      save: async (accountId: string, id: string, value: unknown) => {
-        rows.set(`${accountId}:${id}`, structuredClone(value));
-      },
-      remove: async (accountId: string, id: string) => {
-        rows.delete(`${accountId}:${id}`);
-      },
-      clear: async () => {
-        rows.clear();
-      },
-      keys: async (accountId: string) =>
-        [...rows.keys()]
-          .filter((key) => key.startsWith(`${accountId}:`))
-          .map((key) => key.slice(accountId.length + 1)),
-    };
-  };
   const tagRequests = memory(),
     expenseDrafts = memory();
   let cookie: string | null = null,
@@ -189,6 +190,150 @@ async function verifyAndroidRestart(
   }
 }
 
+/** Polls the controller's public snapshot until a condition holds, as a screen would wait. */
+async function until(condition: () => boolean, what: string) {
+  const deadline = Date.now() + 30_000;
+  while (!condition()) {
+    if (Date.now() > deadline) throw new Error(`Timed out waiting for ${what}.`);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+}
+
+/**
+ * Delete a Tag from Android (#1310), through the Tags manager a screen drives: an unused Tag is
+ * deleted; one an Expense uses is refused in the server's words, and Archive it instead archives
+ * it. Each is sent once, by an explicit command.
+ */
+async function verifyAndroidDelete(origin: string, groupId: string, actor: FixtureActor) {
+  const path = `/api/groups/${groupId}/tag-actions`;
+  const unused = (await actor.changeTag(groupId, { action: 'create', name: 'Android unused' }))
+    .receipt.tagId;
+  const used = (await actor.changeTag(groupId, { action: 'create', name: 'Android used' })).receipt
+    .tagId;
+  await actor.request(
+    `/api/groups/${groupId}/expenses`,
+    'POST',
+    {
+      description: 'Fictional Expense that uses a Tag',
+      amount: 100,
+      currency: 'INR',
+      category: 'other',
+      tagId: used,
+      date: new Date().toISOString().slice(0, 10),
+      paidBy: [{ user: alexId, amount: 100 }],
+      splitMethod: 'equal',
+      splitBetween: [{ user: samId }],
+    },
+    201,
+  );
+  const tagRequests = memory();
+  let cookie: string | null = null,
+    accountId: string | null = null,
+    cleanup = false;
+  const submitted: string[] = [];
+  const controller = createMobileController(
+    { apiBaseUrl: origin, authOrigin: origin, developmentPersonaEnabled: true },
+    {
+      fetch: async (url, init) => {
+        assert.equal(
+          new URL(url).origin,
+          origin,
+          'Android must only contact the guarded loopback origin.',
+        );
+        if (init.method === 'POST' && new URL(url).pathname === path)
+          submitted.push(String(init.body));
+        return fetch(url, { ...init, redirect: 'error' });
+      },
+      tagRequests,
+      newSubmissionKey: randomUUID,
+      credentials: {
+        load: async () => cookie,
+        save: async (value) => {
+          cookie = value;
+        },
+        clear: async () => {
+          cookie = null;
+        },
+      },
+      accountLocal: {
+        owner: {
+          load: async () => accountId,
+          save: async (value) => {
+            accountId = value;
+          },
+          clear: async () => {
+            accountId = null;
+          },
+        },
+        cleanupMarker: {
+          load: async () => cleanup,
+          mark: async () => {
+            cleanup = true;
+          },
+          clear: async () => {
+            cleanup = false;
+          },
+        },
+        stores: [tagRequests],
+      },
+    },
+  );
+  let close: (() => void) | undefined;
+  try {
+    await controller.signIn('alex');
+    assert.equal(controller.getSnapshot().auth.status, 'authenticated');
+    const manager = controller.manageTags(groupId);
+    close = manager.open();
+    const state = () => controller.getSnapshot().tagManager;
+    const tag = (id: string) => state().snapshot?.tags.find((tag) => tag.id === id);
+    await until(() => !!tag(used) && !state().busy, 'the Tags to be read');
+
+    manager.edit(tag(unused)!, 'delete');
+    assert.equal(state().deletion, 'confirm');
+    assert.equal(submitted.length, 0, 'Asking to delete must send nothing.');
+    await manager.submit();
+    assert.equal(submitted.length, 1);
+    assert.equal(state().deletion, 'closed');
+    assert.equal(state().done?.receipt.intent.action, 'delete');
+    const afterDelete = z.object({ data: tagSnapshotSchema }).parse(await actor.request(path)).data;
+    assert.equal(afterDelete.tags.find((tag) => tag.id === unused)?.isDeleted, true);
+    console.log('PASS Android deletes an unused Tag, asked first and sent once.');
+
+    manager.edit(tag(used)!, 'delete');
+    await manager.submit();
+    assert.equal(submitted.length, 2);
+    assert.equal(state().deletion, 'refused');
+    assert.equal(
+      state().message,
+      'This Tag is used by Expenses or recurring templates and cannot be deleted.',
+    );
+    await manager.archiveInstead();
+    assert.equal(submitted.length, 3);
+    assert.deepEqual(
+      tagCommandSchema.parse(JSON.parse(submitted[2])).intent.action,
+      'archive',
+      'Archive it instead sends one Archive.',
+    );
+    assert.equal(state().deletion, 'closed');
+    const afterArchive = z
+      .object({ data: tagSnapshotSchema })
+      .parse(await actor.request(path)).data;
+    const archived = afterArchive.tags.find((tag) => tag.id === used);
+    assert.equal(archived?.isArchived, true);
+    assert.equal(archived?.isDeleted, false);
+    console.log(
+      'PASS Android refuses deleting a Tag in use with the server’s words; Archive it instead archives it once.',
+    );
+  } finally {
+    close?.();
+    try {
+      await controller.signOut();
+    } finally {
+      controller.dispose();
+    }
+  }
+}
+
 async function main() {
   const actor = new FixtureActor(localOrigin());
   const other = new FixtureActor(localOrigin());
@@ -232,6 +377,7 @@ async function main() {
     await other.request(`/api/groups/${groupId}`);
     await actor.request(`/api/groups/${groupId}/members/${samId}`, 'PATCH', { role: 'admin' });
     await verifyAndroidRestart(localOrigin(), groupId, actor, other);
+    await verifyAndroidDelete(localOrigin(), groupId, actor);
     const command = { requestId: randomUUID(), intent: { action: 'create', name: 'Villa' } };
     const before = z
       .object({ data: tagActionResultSchema })

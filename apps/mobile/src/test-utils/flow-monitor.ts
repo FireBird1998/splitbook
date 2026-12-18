@@ -17,6 +17,7 @@ import {
   inviteTransitions,
   homeInvitationTransitions,
   groupArchiveTransitions,
+  tagDeletionTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -51,7 +52,8 @@ export function monitorFlows(controller: MobileController) {
     invitations = 0,
     renewals = 0,
     answers = 0,
-    archives = 0;
+    archives = 0,
+    tagWrites = 0;
   const violations: string[] = [];
   for (const command of [
     'saveExpense',
@@ -175,6 +177,23 @@ export function monitorFlows(controller: MobileController) {
       saves--;
     }
   };
+  // A Tag's Delete is sent only by its manager's explicit commands (#1310).
+  const manageTags = controller.manageTags;
+  controller.manageTags = (...args) => {
+    const manager = manageTags(...args);
+    for (const command of ['submit', 'retry', 'archiveInstead'] as const) {
+      const original = manager[command];
+      manager[command] = async () => {
+        tagWrites++;
+        try {
+          return await original();
+        } finally {
+          tagWrites--;
+        }
+      };
+    }
+    return manager;
+  };
   const stop = controller.subscribe(() => {
     const next = controller.getSnapshot();
     for (const flow of [
@@ -217,6 +236,15 @@ export function monitorFlows(controller: MobileController) {
         violations.push(`homeInvitations: ${to} without answerInvitation`);
       if (to === 'archiving' && !archives)
         violations.push('groupArchive: archiving without archiveGroup');
+    }
+    const deletionFrom = previous.tagManager.deletion,
+      deletionTo = next.tagManager.deletion;
+    if (deletionFrom !== deletionTo) {
+      const table: Readonly<Record<string, readonly string[]>> = tagDeletionTransitions;
+      if (!table[deletionFrom]?.includes(deletionTo))
+        violations.push(`tagDeletion: undeclared ${deletionFrom} → ${deletionTo}`);
+      if (deletionTo === 'deleting' && !tagWrites)
+        violations.push('tagDeletion: deleting without an explicit Tag command');
     }
     const headerFrom = previous.headerSettings?.status,
       headerTo = next.headerSettings?.status;

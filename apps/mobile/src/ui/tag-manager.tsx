@@ -181,6 +181,36 @@ function DoneNote({
   return <Snackbar message={changed(done.receipt.intent, done.snapshot)} bottom={24} />;
 }
 
+/** A Tag someone had already deleted when this member went to: gone, as they asked (#1310). */
+function GoneNote({ name, onDismiss }: { name: string; onDismiss: () => void }) {
+  const notice = useMemo(() => ({ name }), [name]);
+  useDismissAfter(notice, doneShownFor, onDismiss);
+  return <Snackbar message={`${name} was already deleted`} bottom={24} />;
+}
+
+/** A Tag's Delete (#1310): in red, last, and it asks first. */
+function DeleteOption({
+  tag,
+  busy,
+  onPress,
+}: {
+  tag: ManagedTag;
+  busy: boolean;
+  onPress: (tag: ManagedTag) => void;
+}) {
+  return (
+    <OptionRow
+      icon="trash-outline"
+      tone="negative"
+      title="Delete"
+      meta="You’ll be asked to confirm"
+      disabled={busy}
+      accessibilityLabel={`Delete ${tag.name}, you’ll be asked to confirm`}
+      onPress={() => onPress(tag)}
+    />
+  );
+}
+
 /** A note under the name box: what the name does, or why it can't be used, and its length. */
 function NameNote({ error, hint, length }: { error?: string; hint: string; length: number }) {
   const theme = useTheme();
@@ -243,7 +273,7 @@ export function TagManager({
   );
   useEffect(() => manager.open(), [manager]);
   const { snapshot, recovery, edit, duplicate, busy, reviewRequired, message, done } = state;
-  const { refreshedAt, saved, unsaved } = state;
+  const { refreshedAt, saved, unsaved, deletion, gone } = state;
   // Splitbook out of reach, and no copy of the Tags on this phone: it says so, and nothing else
   // promises or lists them (#638).
   const notSaved = !snapshot && unsaved;
@@ -275,11 +305,25 @@ export function TagManager({
     if (!canChange) setSelected(null);
   }, [canChange]);
   /** What a sheet's button is doing, so it says "Saving…" only while it saves. */
-  const [working, setWorking] = useState<'save' | 'review' | null>(null);
+  const [working, setWorking] = useState<'save' | 'review' | 'instead' | null>(null);
   useEffect(() => {
     if (!busy) setWorking(null);
   }, [busy]);
-
+  // Delete's confirm, and what follows it: the in-use refusal, or a change to review (#1310).
+  // Archive it instead stays in this sheet while it's sent; a refused Archive shows its own.
+  const archivingInstead = busy && working === 'instead' && editing?.action === 'archive';
+  const deletingTag = (!!editing && editing.action === 'delete') || archivingInstead;
+  const refused = (deletingTag && deletion === 'refused') || archivingInstead;
+  // The server's refusal stays in its sheet while Archive it instead is sent.
+  const refusal = useRef('');
+  if (deletion === 'refused' && message) refusal.current = message;
+  const refusedMessage = deletion === 'refused' ? message : archivingInstead ? refusal.current : '';
+  const deleteName =
+    editedTag?.name ??
+    (editing && 'tagId' in editing ? nameOf(snapshot, editing.tagId) : undefined) ??
+    'this Tag';
+  // The only active Tag stays, as the server keeps it: create or restore another first.
+  const lastActive = !!editedTag && !editedTag.isArchived && active.length <= 1;
   const [confirm, confirmation] = useConfirm();
   const discard = (then: () => void) => {
     if (manager.dirty())
@@ -345,6 +389,10 @@ export function TagManager({
     };
   }, [nameEditing]);
 
+  const askDelete = (tag: ManagedTag) => {
+    setSelected(null);
+    manager.edit(tag, 'delete');
+  };
   const options = (tag: ManagedTag) => {
     openedFrom.current = tag.id;
     setSelected(tag.id);
@@ -372,7 +420,7 @@ export function TagManager({
         onPress={canChange ? () => options(tag) : undefined}
         accessibilityLabel={
           canChange
-            ? `${tag.name}, ${tag.isArchived ? 'archived. Opens Restore' : active.length > 1 ? 'active. Opens Rename and Archive' : 'active. Opens Rename'}`
+            ? `${tag.name}, ${tag.isArchived ? 'archived. Opens Restore and Delete' : active.length > 1 ? 'active. Opens Rename, Archive and Delete' : 'active. Opens Rename'}`
             : `${tag.name}, ${tag.isArchived ? 'archived' : 'active'}`
         }
       />
@@ -424,6 +472,7 @@ export function TagManager({
   // Restoring needs no second step; a refused or unsent one comes back here to retry.
   const confirming =
     !!editing &&
+    !archivingInstead &&
     (editing.action === 'archive' ||
       (editing.action === 'restore' && (reviewRequired || !!sheetMessage)));
   const canSave =
@@ -464,7 +513,7 @@ export function TagManager({
   const confirmedNow = confirmed ? nameOf(confirmed.snapshot, confirmed.receipt.tagId) : undefined;
   const confirmedIntent = confirmed?.receipt.intent;
   const since =
-    confirmed && confirmedIntent
+    confirmed && confirmedIntent && confirmedIntent.action !== 'delete'
       ? !confirmed.snapshot.tags.some((t) => t.id === confirmed.receipt.tagId && !t.isDeleted)
         ? ' It has since been removed.'
         : 'name' in confirmedIntent && confirmedNow && confirmedNow !== confirmedIntent.name
@@ -650,6 +699,7 @@ export function TagManager({
         </ScrollView>
         {heldNotice}
         {done && <DoneNote done={done} onDismiss={manager.dismissDone} />}
+        {gone && !done ? <GoneNote name={gone} onDismiss={manager.dismissGone} /> : null}
 
         <BottomSheet
           visible={!!selectedTag && !editing && canChange}
@@ -664,16 +714,20 @@ export function TagManager({
           {selectedTag ? (
             <Card>
               {selectedTag.isArchived ? (
-                <OptionRow
-                  icon="arrow-undo-outline"
-                  title="Restore"
-                  meta="Offer it on new Expenses again"
-                  disabled={busy}
-                  onPress={() => {
-                    setSelected(null);
-                    void manager.restore(selectedTag);
-                  }}
-                />
+                <>
+                  <OptionRow
+                    icon="arrow-undo-outline"
+                    title="Restore"
+                    meta="Offer it on new Expenses again"
+                    disabled={busy}
+                    onPress={() => {
+                      setSelected(null);
+                      void manager.restore(selectedTag);
+                    }}
+                  />
+                  <Divider inset={66} />
+                  <DeleteOption tag={selectedTag} busy={busy} onPress={askDelete} />
+                </>
               ) : (
                 <>
                   <OptionRow
@@ -706,6 +760,18 @@ export function TagManager({
                       title="Archive"
                       meta="A Group needs one active Tag. Create or restore another Tag first."
                       accessibilityLabel="Archive, unavailable. A Group needs one active Tag. Create or restore another Tag first."
+                    />
+                  )}
+                  <Divider inset={66} />
+                  {active.length > 1 ? (
+                    <DeleteOption tag={selectedTag} busy={busy} onPress={askDelete} />
+                  ) : (
+                    <OptionRow
+                      icon="trash-outline"
+                      tone="neutral"
+                      title="Delete"
+                      meta="Keep one active Tag. Create or restore another Tag first."
+                      accessibilityLabel={`Delete ${selectedTag.name}, unavailable. Keep one active Tag. Create or restore another Tag first.`}
                     />
                   )}
                 </>
@@ -840,6 +906,77 @@ export function TagManager({
             </>
           ) : (
             <CompactText>Members can pick it on new Expenses again.</CompactText>
+          )}
+        </BottomSheet>
+        <BottomSheet
+          visible={deletingTag}
+          title={`Delete ${deleteName}?`}
+          titleLines={3}
+          doneLabel={refused ? 'Close' : 'Cancel'}
+          dismissLabel={`${refused ? 'Close' : 'Cancel'}, keeping ${deleteName}`}
+          dismissible={!sending && !archivingInstead}
+          onDone={cancelEdit}
+          footer={
+            !deletingTag ? null : refused ? (
+              editedTag && !editedTag.isArchived ? (
+                <CompactButton
+                  label="Archive it instead"
+                  icon="archive-outline"
+                  variant="tonal"
+                  block
+                  busy={archivingInstead ? 'Archiving…' : undefined}
+                  disabled={busy || offline || !snapshot?.canManage}
+                  hint={offline ? 'Changing Tags needs a connection' : undefined}
+                  accessibilityLabel={`Archive ${deleteName} instead`}
+                  onPress={() => {
+                    setWorking('instead');
+                    void manager.archiveInstead();
+                  }}
+                />
+              ) : (
+                <CompactButton
+                  label="OK"
+                  variant="tonal"
+                  block
+                  disabled={busy}
+                  onPress={cancelEdit}
+                />
+              )
+            ) : (
+              <CompactButton
+                label="Delete Tag"
+                icon="trash-outline"
+                destructive
+                block
+                busy={sending ? 'Deleting…' : undefined}
+                disabled={!canChange || reviewRequired || lastActive}
+                hint={
+                  offline
+                    ? 'Changing Tags needs a connection'
+                    : reviewRequired
+                      ? 'See the latest first'
+                      : lastActive
+                        ? 'Keep one active Tag. Create or restore another Tag first.'
+                        : undefined
+                }
+                accessibilityLabel={`Delete ${deleteName}`}
+                onPress={save}
+              />
+            )
+          }
+        >
+          {!deletingTag ? null : refused ? (
+            <>
+              {refusedMessage ? <Banner tone="error" message={refusedMessage} /> : null}
+              {editedTag?.isArchived ? (
+                <CompactText>{`${deleteName} is already archived, so it isn’t offered on new Expenses.`}</CompactText>
+              ) : null}
+            </>
+          ) : (
+            <>
+              {sheetBanner}
+              <CompactText>{`${deleteName} will be removed from ${groupName}. This can’t be undone.`}</CompactText>
+            </>
           )}
         </BottomSheet>
         {/* After the name's sheet, so it opens over it. */}

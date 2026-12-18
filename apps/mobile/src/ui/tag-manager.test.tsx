@@ -55,8 +55,8 @@ function newServer() {
       { id: tagId, name: longName, revision: 0, isArchived: false, isDeleted: false },
       { id: archivedId, name: 'Old rent', revision: 0, isArchived: true, isDeleted: false },
     ],
-    /** A refusal the next Tag action gets instead of being applied. */
-    refusal: null as { status: number; code: string } | null,
+    /** A refusal the next Tag action gets instead of being applied, with the server's words. */
+    refusal: null as { status: number; code: string; error?: string } | null,
     /** Whether Alex is still an admin of Harbour Flat. */
     admin: true,
     /** Each applied action's receipt, by its request id, for Check again. */
@@ -86,7 +86,11 @@ const answerTagRequest: MobileFetch = async (url, init) => {
     const command = JSON.parse(String(init.body)) as TagCommand;
     if (server.refusal)
       return json(
-        { code: server.refusal.code, error: 'Tag action refused', snapshot: snapshot() },
+        {
+          code: server.refusal.code,
+          error: server.refusal.error ?? 'Tag action refused',
+          snapshot: snapshot(),
+        },
         server.refusal.status,
       );
     await server.holdPost;
@@ -105,6 +109,7 @@ const answerTagRequest: MobileFetch = async (url, init) => {
     if (intent.action === 'rename') tag!.name = intent.name;
     if (intent.action === 'archive' || intent.action === 'restore')
       tag!.isArchived = intent.action === 'archive';
+    if (intent.action === 'delete') tag!.isArchived = tag!.isDeleted = true;
     tag!.revision++;
     const receipt = { intent, tagId: tag!.id, appliedAt: '2026-10-18T10:00:00.000Z' };
     server.receipts.set(command.requestId, receipt);
@@ -319,7 +324,7 @@ const announced = () =>
   )?.element;
 /** Long enough for a sheet to slide in and its name box to take the keyboard. */
 const sheetIn = () => act(() => new Promise((resolve) => setTimeout(resolve, 650)));
-/** The long-named Tag's row: "Opens Rename", or "Opens Rename and Archive" beside another. */
+/** The long-named Tag's row: "Opens Rename", or "Opens Rename, Archive and Delete" beside another. */
 const row = `${longName}, active. Opens Rename`;
 /** Press a Tag's row by the start of its spoken label: its name and state. */
 const pressRow = async (label: string) => {
@@ -453,7 +458,7 @@ describe('A Tag’s options, in sheets over the list', () => {
 
   it('restores an archived Tag in one step, with nothing to type', async () => {
     await openManageTags();
-    await press('Old rent, archived. Opens Restore');
+    await press('Old rent, archived. Opens Restore and Delete');
     expect(sheetTitle()).toEqual(['Old rent']);
     await press('Restore, Offer it on new Expenses again');
     await sheetIn();
@@ -470,7 +475,7 @@ describe('A Tag’s options, in sheets over the list', () => {
       'A Group needs one active Tag. Create or restore another Tag first.',
     );
     await press(`Close ${longName}`);
-    await press('Old rent, archived. Opens Restore');
+    await press('Old rent, archived. Opens Restore and Delete');
     await press('Restore, Offer it on new Expenses again');
     await pressRow(row);
     await press('Archive, Stop offering it. Saved Expenses keep it.');
@@ -514,7 +519,7 @@ describe('Tags that can’t be changed here', () => {
     expect(offered('New Tag')).toBe(false);
     // Each Tag is listed, and none opens options.
     expect(rowOffered(`${longName}, active`)).toBe(false);
-    expect(offered('Old rent, archived. Opens Restore')).toBe(false);
+    expect(offered('Old rent, archived. Opens Restore and Delete')).toBe(false);
   });
 
   it('shows them to a member who isn’t an admin, with nothing to change', async () => {
@@ -529,7 +534,7 @@ describe('Tags that can’t be changed here', () => {
     expect(offered('Old rent, archived')).toBe(true);
     expect(offered(`${longName}, active`)).toBe(true);
     expect(rowOffered(`${longName}, active`)).toBe(false);
-    expect(offered('Old rent, archived. Opens Restore')).toBe(false);
+    expect(offered('Old rent, archived. Opens Restore and Delete')).toBe(false);
   });
 });
 
@@ -997,7 +1002,7 @@ describe.each(['light', 'dark'] as const)('an archived Tag in %s (#646)', (mode)
     // The row itself isn't dimmed, and its ⋮ is drawn as an active Tag's is.
     const row = (label: string) =>
       findHosts(json, (props) => props.accessibilityLabel === label)[0]!;
-    const archived = row('Old rent, archived. Opens Restore');
+    const archived = row('Old rent, archived. Opens Restore and Delete');
     const active = row(`${longName}, active. Opens Rename`);
     expect(flatten(archived.props.style).opacity).toBeUndefined();
     const menu = (node: ReactTestRendererJSON) =>
@@ -1008,4 +1013,273 @@ describe.each(['light', 'dark'] as const)('an archived Tag in %s (#646)', (mode)
     expect(menu(archived)).toEqual([tokens.textMuted]);
     expect(menu(archived)).toEqual(menu(active));
   });
+});
+
+// #1310 (RelAArchiveAndTag, phones 4 to 6): Tag options gain Delete, which asks first and names
+// the Tag; a Tag in use is refused in the server's words, with Archive offered instead.
+const snacksId = 'c00000000000000000000009';
+const inUse = 'This Tag is used by Expenses or recurring templates and cannot be deleted.';
+/** Alex's Tags with Snacks beside the long-named one, so neither is the last active Tag. */
+async function openWithSnacks(offline = false) {
+  server.tags.push({
+    id: snacksId,
+    name: 'Snacks',
+    revision: 0,
+    isArchived: false,
+    isDeleted: false,
+  });
+  await openManageTags(offline);
+}
+const posts = () => [...server.receipts.values()].length;
+/** The sheet showing, as laid out. */
+const shownSheet = () =>
+  findHosts(
+    renderer!.toJSON(),
+    (props, type) => type === 'Modal' && props.transparent === true && props.visible === true,
+  )[0];
+
+describe('Deleting a Tag (#1310)', () => {
+  it('offers Delete in red under Rename and Archive, saying it asks first', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    expect(sheetTitle()).toEqual(['Snacks']);
+    const options = renderer!.root
+      .findAll(
+        (node: ReactTestInstance) =>
+          typeof node.type === 'string' &&
+          typeof node.props.onPress === 'function' &&
+          /^(Rename|Archive|Delete)\b/.test(String(node.props.accessibilityLabel ?? '')),
+      )
+      .map((node) => String(node.props.accessibilityLabel));
+    expect(options).toEqual([
+      'Rename, Saved Expenses show the new name',
+      'Archive, Stop offering it. Saved Expenses keep it.',
+      'Delete Snacks, you’ll be asked to confirm',
+    ]);
+    expect(screenText()).toContain('You’ll be asked to confirm');
+    const title = renderer!.root.find(
+      (node: ReactTestInstance) => String(node.type) === 'Text' && node.props.children === 'Delete',
+    );
+    expect(flatten(title.props.style).color).toBe(getSemanticTokens('light').status.negative);
+  });
+
+  it('offers Delete under Restore for an archived Tag', async () => {
+    await openManageTags();
+    await press('Old rent, archived. Opens Restore and Delete');
+    expect(offered('Restore, Offer it on new Expenses again')).toBe(true);
+    expect(offered('Delete Old rent, you’ll be asked to confirm')).toBe(true);
+  });
+
+  it('keeps Delete from the only active Tag, saying why', async () => {
+    await openManageTags();
+    await pressRow(row);
+    expect(offered(`Delete ${longName}, you’ll be asked to confirm`)).toBe(false);
+    expect(
+      offered(
+        `Delete ${longName}, unavailable. Keep one active Tag. Create or restore another Tag first.`,
+      ),
+    ).toBe(true);
+  });
+
+  it('asks first, naming the Tag and its Group, and Cancel sends nothing', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    expect(sheetTitle()).toEqual(['Delete Snacks?']);
+    expect(screenText()).toContain(
+      'Snacks will be removed from Harbour Flat. This can’t be undone.',
+    );
+    // The red Delete Tag sits in the footer, in thumb reach, named for the screen reader.
+    expect(labelled('Delete Snacks').props.accessibilityState).toEqual({
+      disabled: false,
+      busy: false,
+    });
+    await pressInSheet('Cancel, keeping Snacks');
+    expect(sheetTitle()).toEqual([]);
+    expect(posts()).toBe(0);
+    expect(screenText()).toContain('Snacks');
+  });
+
+  it('closes the confirm first on Android Back, leaving Tags open', async () => {
+    await openWithSnacks();
+    const onClose = vi.fn();
+    act(() =>
+      renderer!.update(
+        <TagManager
+          controller={controller!}
+          groupId={groupId}
+          groupName="Harbour Flat"
+          accountId={alex.id}
+          offline={false}
+          onClose={onClose}
+        />,
+      ),
+    );
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    const sheet = renderer!.root.find(
+      (node: ReactTestInstance) =>
+        String(node.type) === 'Modal' && node.props.transparent && node.props.visible,
+    );
+    await act(async () => sheet.props.onRequestClose());
+    await settle();
+    expect(sheetTitle()).toEqual([]);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(posts()).toBe(0);
+  });
+
+  it('deletes the Tag: it leaves the list, and a short note says so, with no Undo', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    await press('Delete Snacks');
+    expect(sheetTitle()).toEqual([]);
+    expect(screenText()).toContain('Snacks deleted');
+    expect(rowOffered('Snacks,')).toBe(false);
+    expect(offered('Undo')).toBe(false);
+    expect(screenText()).toContain('Active · 1');
+    expect(server.tags.find((tag) => tag.id === snacksId)!.isDeleted).toBe(true);
+  });
+
+  it('holds the sheet while Delete is sent, its button busy', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    const reply = held();
+    server.holdPost = reply.promise;
+    act(() => labelled('Delete Snacks').props.onPress());
+    await settle();
+    expect(labelled('Deleting…').props.accessibilityState).toEqual({ disabled: true, busy: true });
+    const sheet = renderer!.root.find(
+      (node: ReactTestInstance) =>
+        String(node.type) === 'Modal' && node.props.transparent && node.props.visible,
+    );
+    const cancel = sheet.find(
+      (node: ReactTestInstance) =>
+        typeof node.type === 'string' && node.props.accessibilityLabel === 'Cancel',
+    );
+    expect(cancel.props.accessibilityState.disabled).toBe(true);
+    reply.release();
+    await settle();
+    expect(screenText()).toContain('Snacks deleted');
+  });
+
+  it('refuses a Tag in use in the server’s words, and archives it instead in one tap', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    server.refusal = { status: 409, code: 'TAG_IN_USE', error: inUse };
+    await press('Delete Snacks');
+    expect(sheetTitle()).toEqual(['Delete Snacks?']);
+    expect(screenText()).toContain(inUse);
+    expect(screenText()).not.toContain('Not saved');
+    expect(offered('Delete Snacks')).toBe(false);
+    expect(offered('Close, keeping Snacks')).toBe(true);
+    server.refusal = null;
+    await press('Archive Snacks instead');
+    expect(sheetTitle()).toEqual([]);
+    expect(screenText()).toContain('Snacks archived');
+    expect(server.tags.find((tag) => tag.id === snacksId)).toMatchObject({
+      isArchived: true,
+      isDeleted: false,
+    });
+  });
+
+  it('says a refused, archived Tag is already archived, and offers only OK', async () => {
+    await openManageTags();
+    await press('Old rent, archived. Opens Restore and Delete');
+    await press('Delete Old rent, you’ll be asked to confirm');
+    server.refusal = { status: 409, code: 'TAG_IN_USE', error: inUse };
+    await press('Delete Old rent');
+    expect(screenText()).toContain(inUse);
+    expect(screenText()).toContain(
+      'Old rent is already archived, so it isn’t offered on new Expenses.',
+    );
+    expect(offered('Archive Old rent instead')).toBe(false);
+    await pressInSheet('OK');
+    expect(sheetTitle()).toEqual([]);
+    expect(screenText()).not.toContain(inUse);
+  });
+
+  it('keeps today’s review for a Tag changed meanwhile', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    server.refusal = { status: 409, code: 'TAG_CHANGED' };
+    await press('Delete Snacks');
+    expect(screenText()).toContain('Not saved');
+    expect(labelled('Delete Snacks').props.accessibilityHint).toBe('See the latest first');
+    server.refusal = null;
+    await press('See the latest');
+    expect(screenText()).toContain('Updated to the latest. Try again when you’re ready.');
+    await press('Delete Snacks');
+    expect(screenText()).toContain('Snacks deleted');
+  });
+
+  it('says a Tag someone else already deleted is gone', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    const snacks = server.tags.find((tag) => tag.id === snacksId)!;
+    snacks.isDeleted = snacks.isArchived = true;
+    server.refusal = { status: 409, code: 'TAG_CHANGED' };
+    await press('Delete Snacks');
+    expect(sheetTitle()).toEqual([]);
+    expect(screenText()).toContain('Snacks was already deleted');
+    expect(rowOffered('Snacks,')).toBe(false);
+  });
+
+  it('moves a Delete whose reply was lost to a banner, to check rather than resend', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    server.loseReply = true;
+    await press('Delete Snacks');
+    expect(sheetTitle()).toEqual([]);
+    expect(screenText()).toContain('Deleting Snacks isn’t confirmed');
+    await press('Check again');
+    expect(screenText()).toContain('Your change went through');
+    expect(screenText()).toContain('Snacks deleted.');
+    expect(screenText()).not.toContain('It has since been removed.');
+  });
+
+  it('disables Delete offline, saying it needs a connection', async () => {
+    await openWithSnacks();
+    await press('Snacks, active. Opens Rename, Archive and Delete');
+    await press('Delete Snacks, you’ll be asked to confirm');
+    act(() => renderer!.update(tagsScreen(true)));
+    await settle();
+    expect(sheetTitle()).toEqual(['Delete Snacks?']);
+    expect(labelled('Delete Snacks').props.accessibilityState.disabled).toBe(true);
+    expect(labelled('Delete Snacks').props.accessibilityHint).toBe(
+      'Changing Tags needs a connection',
+    );
+    expect(posts()).toBe(0);
+  });
+});
+
+describe.each(['light', 'dark'] as const)('Deleting a Tag at large text in %s (#1310)', (mode) => {
+  it.each(largeTextWindows)(
+    'reads its options, confirm and refusal in full, $width dp at $fontScale× text',
+    async (size) => {
+      server.tags.push({
+        id: snacksId,
+        name: longName.replace('Shared', 'Weekly'),
+        revision: 0,
+        isArchived: false,
+        isDeleted: false,
+      });
+      await showTagsAt(size, mode);
+      const name = longName.replace('Shared', 'Weekly');
+      await pressRow(`${name}, active`);
+      expect(unreadText(shownSheet()!, size.fontScale, size.width)).toEqual([]);
+      await press(`Delete ${name}, you’ll be asked to confirm`);
+      expect(sheetTitle()).toEqual([`Delete ${name}?`]);
+      expect(unreadText(shownSheet()!, size.fontScale, size.width)).toEqual([]);
+      server.refusal = { status: 409, code: 'TAG_IN_USE', error: inUse };
+      await press(`Delete ${name}`);
+      expect(screenText()).toContain(inUse);
+      expect(unreadText(shownSheet()!, size.fontScale, size.width)).toEqual([]);
+    },
+  );
 });
