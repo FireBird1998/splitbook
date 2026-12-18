@@ -1390,7 +1390,7 @@ describe('App Members and Group details', () => {
     app.use((path) =>
       path === `/api/groups/${groupId}/invite-link`
         ? json({
-            data: { inviteCode: 'deadbeef', inviteUrl, expiresAt: '2030-01-01T00:00:00.000Z' },
+            data: { inviteCode: 'deadbeef', inviteUrl, expiresAt: '2030-01-15T12:00:00.000Z' },
             status: 200,
           })
         : undefined,
@@ -1400,7 +1400,8 @@ describe('App Members and Group details', () => {
     await app.press('Invite people');
     // Invite opens the Invite sheet (#1307); Share invite link shares as Invite did.
     expect(app.text()).toContain('Invite to Maple House');
-    expect(app.text()).toMatch(/expires 1\sJan 2030/);
+    // Mid-month, so the month and year read the same in every time zone.
+    expect(app.text()).toMatch(/expires 1[56]\sJan 2030/);
     await app.press('Share invite link');
     expect(Share.share).toHaveBeenLastCalledWith({
       message: `Join our Group on Splitbook: ${inviteUrl}`,
