@@ -248,7 +248,10 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
     const owner = snapshot.auth.status === 'authenticated' ? snapshot.auth.user?.id : undefined;
     if (!owner) return null;
     try {
-      const rows = shown(await client.fetchQuery({ ...queryOptions(owner), staleTime: 0 }));
+      const query = queryOptions(owner);
+      // A read already under way may have left before an answer was sent: never join it.
+      await client.cancelQueries({ queryKey: query.queryKey, exact: true });
+      const rows = shown(await client.fetchQuery({ ...query, staleTime: 0 }));
       if (options.snapshot().auth.user?.id !== owner) return null;
       if (!sameRows(rows, state().rows)) set({ rows });
       return rows;
