@@ -86,11 +86,13 @@ describe('Archive Group', () => {
     expect(seen.filter(({ detail }) => detail === 'denied')).toEqual([]);
     const sent = f.sent();
     expect(sent.filter((call) => !call.startsWith('GET'))).toEqual([`DELETE ${groupPath}`]);
-    // Home is read again from the server: never a local guess.
-    expect(sent.slice(sent.indexOf(`DELETE ${groupPath}`) + 1)).toEqual([
-      'GET /api/groups',
-      'GET /api/user/balances',
-    ]);
+    // Home is read again from the server: never a local guess. Its invitations (#1308) are read
+    // once the Groups are listed, which may come after this point: that read has its own tests.
+    expect(
+      sent
+        .slice(sent.indexOf(`DELETE ${groupPath}`) + 1)
+        .filter((call) => call !== 'GET /api/invitations'),
+    ).toEqual(['GET /api/groups', 'GET /api/user/balances']);
     expect(f.controller.getSnapshot()).toMatchObject({
       screen: 'groups',
       detail: { id: null, data: null },
