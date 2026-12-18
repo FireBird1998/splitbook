@@ -1,6 +1,7 @@
 import type { CurrencyAdminState } from './currency-admin';
 import type { ExpenseEditor } from './expense-draft';
 import type { GroupEditState } from './group-edit';
+import type { InviteState } from './invite';
 import type { SettlementState } from './settlement';
 import type {
   GroupCreation,
@@ -152,6 +153,21 @@ export const currencyAdminTransitions = {
   refused: ['closed'],
   error: ['closed', 'choosing', 'sending', 'refused'],
 } as const satisfies Transitions<CurrencyAdminState['status']>;
+/**
+ * The Invite sheet (#1307): Invite opens the three choices ('open'). Invite by email opens the
+ * address sheet over them ('email'), and Send invitation sends it once ('sending'); a refusal or a
+ * dropped request comes back to the address. Make a new link asks first ('confirm'), and its
+ * confirm sends once ('renewing'); a failure comes back to the question. Back closes the top-most
+ * sheet; leaving the page, or the Group, closes all of it.
+ */
+export const inviteTransitions = {
+  closed: ['open'],
+  open: ['closed', 'email', 'confirm'],
+  email: ['closed', 'open', 'sending'],
+  sending: ['closed', 'email'],
+  confirm: ['closed', 'open', 'renewing'],
+  renewing: ['closed', 'confirm'],
+} as const satisfies Transitions<InviteState['status']>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {

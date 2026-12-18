@@ -8,11 +8,13 @@ import { randomUUID } from 'node:crypto';
 import { z } from 'zod';
 import { createMobileController, currentMonthKey, type MobileFetch } from '../src/data';
 import { decodeStoredSession } from '../src/data/cookies';
+import { parseInvitations } from '../src/data/invite';
 import { localOrigin } from './verification-origin';
 import { observe, reportVerifierFailure } from './verify-report';
 
 const alexId = 'a00000000000000000000001';
 const samId = 'a00000000000000000000002';
+const priyaId = 'a00000000000000000000003';
 const id = z.string().regex(/^[a-f\d]{24}$/i);
 const groupRead = z.object({
   status: z.literal(200),
@@ -1008,6 +1010,150 @@ async function verify() {
       { recovered: Boolean(recoveredUrl), invitePosts: alex.invitePosts - beforeLostInvite },
     );
     checks.push('Committed invite-generation response loss recovered without another generation');
+
+    // #1307: on the Household's Members, Alex opens the Invite sheet and invites Priya by email.
+    // The server keeps a pending invitation, which Priya's own read of her invitations shows;
+    // inviting her again is refused in the server's words, at the field, and sends once. Then Alex
+    // makes a new link: it replaces the old one, whose code no longer joins.
+    const priyaEmail = 'priya.demo@splitbook.local';
+    const invitePath = `/api/groups/${household._id}/invite`;
+    const invitationSends = () => alex.sent.filter((call) => call === `POST ${invitePath}`).length;
+    const settled = async (done: () => boolean, what: string) => {
+      const deadline = Date.now() + 10_000;
+      while (!done() && Date.now() < deadline) await new Promise((wake) => setTimeout(wake, 50));
+      observe(done(), `${what} did not settle.`, {});
+    };
+    await alex.controller.openGroup(household._id);
+    alex.controller.openMembers();
+    alex.controller.openInvite();
+    await settled(
+      () => alex.controller.getSnapshot().invite.linkKnown,
+      'The Invite sheet’s link read',
+    );
+    alex.controller.startInviteByEmail();
+    alex.controller.changeInviteEmail(priyaEmail);
+    const sendsBefore = invitationSends();
+    await alex.controller.sendInvitation();
+    const sentInvite = alex.controller.getSnapshot().invite;
+    observe(
+      sentInvite.status === 'closed' &&
+        sentInvite.done?.message === `Invitation sent to ${priyaEmail}` &&
+        invitationSends() === sendsBefore + 1,
+      'Invite by email did not send one invitation and confirm it.',
+      {
+        status: sentInvite.status,
+        message: sentInvite.message,
+        error: sentInvite.emailError,
+        sends: invitationSends() - sendsBefore,
+      },
+    );
+    const priya = makeActor();
+    try {
+      await priya.controller.signIn('priya');
+      const pendingFor = async () => {
+        const response = await priya.authorized('/api/invitations');
+        observe(response.status === 200, 'Priya could not read her invitations.', {
+          status: response.status,
+        });
+        return parseInvitations(await response.json()).filter(
+          (invitation) => invitation.group?.id === household._id,
+        );
+      };
+      const pending = await pendingFor();
+      observe(
+        pending.length === 1 &&
+          pending[0].email === priyaEmail &&
+          pending[0].status === 'pending' &&
+          pending[0].invitedBy?.name !== undefined,
+        'The invitee’s invitations did not show the pending invitation.',
+        { found: pending.length, status: pending[0]?.status ?? null },
+      );
+      // Inviting her again is refused, at the field, in the server's words; sent once.
+      alex.controller.openInvite();
+      alex.controller.startInviteByEmail();
+      alex.controller.changeInviteEmail(priyaEmail);
+      await alex.controller.sendInvitation();
+      const again = alex.controller.getSnapshot().invite;
+      observe(
+        again.status === 'email' &&
+          again.emailError === 'This person has already been invited' &&
+          invitationSends() === sendsBefore + 2,
+        'Inviting the same address again was not refused at the field.',
+        { status: again.status, error: again.emailError, sends: invitationSends() - sendsBefore },
+      );
+      observe((await pendingFor()).length === 1, 'A refused invitation added another.', {});
+      alex.controller.closeInvite();
+      alex.controller.closeInvite();
+      checks.push('Invite by email keeps a pending invitation the invitee reads; again is refused');
+
+      // Make a new link: asked first, sent once; the old code no longer joins.
+      const currentCode = async () => {
+        const response = await alex.authorized(`/api/groups/${household._id}/invite-link`);
+        observe(response.status === 200, 'Could not read the current invite link.', {
+          status: response.status,
+        });
+        return ((await response.json()) as { data: { inviteCode: string | null } }).data.inviteCode;
+      };
+      const oldCode = await currentCode();
+      observe(oldCode !== null, 'The Household had no invite link to replace.', {});
+      alex.controller.openInvite();
+      await settled(
+        () => alex.controller.getSnapshot().invite.linkKnown,
+        'The Invite sheet’s link read',
+      );
+      const generationsBefore = alex.invitePosts;
+      alex.controller.reviewNewInviteLink();
+      observe(alex.invitePosts === generationsBefore, 'Make a new link sent before asking.', {});
+      await alex.controller.makeNewInviteLink();
+      const renewed = alex.controller.getSnapshot().invite;
+      const newCode = await currentCode();
+      observe(
+        renewed.status === 'closed' &&
+          renewed.done?.message === 'New invite link ready' &&
+          alex.invitePosts === generationsBefore + 1 &&
+          newCode !== null &&
+          newCode !== oldCode &&
+          renewed.link?.code === newCode,
+        'Make a new link did not replace the link once.',
+        {
+          status: renewed.status,
+          message: renewed.message,
+          generations: alex.invitePosts - generationsBefore,
+          replaced: newCode !== oldCode,
+        },
+      );
+      const oldJoin = await priya.authorized(`/api/join/${oldCode}`, 'POST');
+      await oldJoin.arrayBuffer();
+      observe(oldJoin.status === 404, 'The replaced invite link still joined.', {
+        status: oldJoin.status,
+      });
+      const members = groupRead.parse(
+        await (await alex.authorized(`/api/groups/${household._id}`)).json(),
+      ).data.members;
+      observe(
+        !members.some((member) => member.user._id === priyaId),
+        'The replaced invite link added Priya.',
+        {},
+      );
+      checks.push('Make a new link replaces the link once, and the old code no longer joins');
+    } finally {
+      // Priya declines this run's invitations, so her Home keeps none of them.
+      if (priya.controller.getSnapshot().auth.status === 'authenticated') {
+        const response = await priya.authorized('/api/invitations');
+        if (response.ok)
+          for (const invitation of parseInvitations(await response.json()).filter(
+            (each) => each.group?.id === household._id,
+          ))
+            await (
+              await priya.authorized(`/api/invitations/${invitation.id}`, 'POST', {
+                action: 'decline',
+              })
+            ).arrayBuffer();
+        await priya.controller.signOut();
+      }
+      priya.controller.dispose();
+    }
+    alex.controller.closeMembers();
 
     // #578 (from #184): once Alex archives the Household, Sam's Expense is refused over HTTP and
     // the app treats the Group as one it lost: it says so and leaves Home.

@@ -1216,6 +1216,14 @@ invitee sees on their dashboard.
 }
 ```
 
+Any member may invite. The address must pass zod's email rule (otherwise
+**422** `VALIDATION_ERROR`, `Invalid email address`), and a pending, unexpired
+invitation for the same Group and address is refused with **409**
+`ALREADY_INVITED`. Nothing else is checked: an address that already belongs to a
+member, or the inviter's own, is invited all the same, and an archived Group
+still accepts invitations. Android's Invite by email (#1307) sends one trimmed
+address, once, and never again on its own after a dropped request.
+
 The record carries a unique `token`, but **no endpoint accepts it** — accept and
 decline are keyed on the invitation `_id` plus a match against the caller's
 email.
@@ -1230,7 +1238,11 @@ email.
 }
 ```
 
-`expiresInDays` is read straight from the body with no validation or cap. Any
+`expiresInDays` is read straight from the body with no validation or cap.
+Every call makes a new code, so the old link stops working at once. Android's
+Make a new link (#1307) asks first, sends `expiresInDays: 7` once, and settles a
+lost reply with `GET`, never another `POST`. `GET` answers the current link, or
+all three fields `null` when there is none or it has expired; it never makes one. Any
 member — not only an admin — can mint a link. Codes are 8 hex characters.
 
 **Response:**

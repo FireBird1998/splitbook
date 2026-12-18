@@ -1383,7 +1383,34 @@ describe('App Members and Group details', () => {
     expect(app.text()).toContain('September groceries');
   });
 
-  it('invites from the page through the share sheet', async () => {
+  it('invites from the page through the Invite sheet and the share sheet', async () => {
+    const { Share } = await import('react-native');
+    const app = await renderApp();
+    const inviteUrl = 'http://localhost:4138/join/deadbeef';
+    app.use((path) =>
+      path === `/api/groups/${groupId}/invite-link`
+        ? json({
+            data: { inviteCode: 'deadbeef', inviteUrl, expiresAt: '2030-01-15T12:00:00.000Z' },
+            status: 200,
+          })
+        : undefined,
+    );
+    await app.press('Open Maple House');
+    await openMembers(app);
+    await app.press('Invite people');
+    // Invite opens the Invite sheet (#1307); Share invite link shares as Invite did.
+    expect(app.text()).toContain('Invite to Maple House');
+    // Mid-month, so the month and year read the same in every time zone.
+    expect(app.text()).toMatch(/expires 1[56]\sJan 2030/);
+    await app.press('Share invite link');
+    expect(Share.share).toHaveBeenLastCalledWith({
+      message: `Join our Group on Splitbook: ${inviteUrl}`,
+      title: 'Splitbook invitation',
+    });
+    expect(app.text()).toContain('Members and details');
+  });
+
+  it('opens the Invite sheet from the Group’s top bar too, and Back closes it (#1307)', async () => {
     const { Share } = await import('react-native');
     const app = await renderApp();
     const inviteUrl = 'http://localhost:4138/join/deadbeef';
@@ -1396,13 +1423,13 @@ describe('App Members and Group details', () => {
         : undefined,
     );
     await app.press('Open Maple House');
-    await openMembers(app);
+    const shares = vi.mocked(Share.share).mock.calls.length;
     await app.press('Invite people');
-    expect(Share.share).toHaveBeenLastCalledWith({
-      message: `Join our Group on Splitbook: ${inviteUrl}`,
-      title: 'Splitbook invitation',
-    });
-    expect(app.text()).toContain('Members and details');
+    expect(app.controller.getSnapshot().invite).toMatchObject({ status: 'open', screen: 'group' });
+    expect(vi.mocked(Share.share).mock.calls.length).toBe(shares);
+    await settle(Promise.resolve(app.controller.back()));
+    expect(app.controller.getSnapshot().invite.status).toBe('closed');
+    expect(app.controller.getSnapshot().screen).toBe('group');
   });
 
   it('stops showing the Group and its members once a foreground read is refused', async () => {

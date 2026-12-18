@@ -37,7 +37,18 @@ import {
   type GroupEditFields,
 } from './group-edit';
 import { closedCurrencyAdmin, currencyAdminWords, mainCurrencyChoices } from './currency-admin';
-import { recurringNames } from '@splitbook/shared/refusals';
+import {
+  closedInvite,
+  inviteEmail,
+  inviteEmailError,
+  inviteWords,
+  liveInviteLink,
+  parseCurrentInviteLink,
+  parseSentInvitation,
+  type InviteLink,
+  type InviteState,
+} from './invite';
+import { recurringNames, refusalVocabulary } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
 import { createAssistants, emptyAssistants } from './assistants';
@@ -576,6 +587,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
     memberRemoval: closedRemoval(),
     stepDown: closedStepDown(),
     groupEdit: closedGroupEdit(),
+    invite: closedInvite(),
     settlement: emptySettlement(),
     pendingPayment: null,
     keptDraft: null,
@@ -898,6 +910,14 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
         next.detail.status === 'denied')
     )
       next = { ...next, groupEdit: closedGroupEdit() };
+    // The Invite sheet and its Snackbar belong to the page it opened over, for its Group (#1307).
+    if (
+      next.invite.groupId &&
+      (next.screen !== next.invite.screen ||
+        next.detail.id !== next.invite.groupId ||
+        next.detail.status === 'denied')
+    )
+      next = { ...next, invite: closedInvite() };
     // A read meanwhile showing the admin a member leaves nothing to save: it says so (#1305).
     const editing = next.groupEdit,
       readForEdit = next.detail.data;
@@ -7554,6 +7574,301 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     }
   };
 
+  /** Changes whenever the Invite sheet opens or closes, so a late answer can't reopen it (#1307). */
+  let inviteRequest = 0;
+  /** A link the server gave for this app's environment; any other counts as not known. */
+  const checkedInviteLink = (link: InviteLink | null) =>
+    link && parseInvitationLink(link.url, inviteOrigin) !== link.code ? undefined : link;
+  /** GET the Group's current link, as a live one or none; undefined for another environment's. */
+  const readCurrentInviteLink = async (groupId: string, owner: number) =>
+    checkedInviteLink(
+      liveInviteLink(
+        parseCurrentInviteLink(await request(`/api/groups/${groupId}/invite-link`, owner)),
+        now(),
+      ),
+    );
+  /** The sheet's state, while this opening still shows it in `status`. */
+  const inviteStill = (
+    owner: number,
+    attempt: number,
+    groupId: string,
+    status: InviteState['status'],
+  ) =>
+    current(owner) &&
+    attempt === inviteRequest &&
+    snapshot.invite.groupId === groupId &&
+    snapshot.invite.status === status;
+  /** A write whose page went meanwhile, while the sheet still says it is sent, closes it. */
+  const settleInvite = (owner: number, attempt: number, status: InviteState['status']) => {
+    if (current(owner) && attempt === inviteRequest && snapshot.invite.status === status)
+      publish({ ...snapshot, invite: closedInvite() });
+  };
+  /** The Group itself refused (403, 404) or was archived: the page says so; the sheet goes. */
+  const inviteGroupRefused = (error: unknown) =>
+    error instanceof RequestError &&
+    (error.status === 403 || error.status === 404 || error.code === 'GROUP_ARCHIVED');
+
+  /**
+   * Invite, on a Group's top bar or on Members (#1307), opens the Invite sheet. Online, the
+   * current link is read for its expiry: a read, never a write. Offline the sheet says its three
+   * choices need a connection, and shows no date it doesn't know.
+   */
+  const openInvite = () => {
+    const group = shownGroup(snapshot),
+      screen = route.screen === 'group' || route.screen === 'members' ? route.screen : null;
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      !screen ||
+      !group ||
+      snapshot.detail.id !== group.id ||
+      snapshot.invite.status !== 'closed'
+    )
+      return;
+    const owner = generation,
+      attempt = ++inviteRequest,
+      groupId = group.id;
+    publish({ ...snapshot, invite: { ...closedInvite(), groupId, screen, status: 'open' } });
+    if (snapshot.offline.active) return;
+    void (async () => {
+      try {
+        const link = await readCurrentInviteLink(groupId, owner);
+        if (!current(owner) || attempt !== inviteRequest || snapshot.invite.status === 'closed')
+          return;
+        if (link === undefined) return;
+        publish({ ...snapshot, invite: { ...snapshot.invite, link, linkKnown: true } });
+      } catch {
+        // Not read: the sheet shows no date.
+      }
+    })();
+  };
+  /**
+   * Back, Close and Cancel: the top-most sheet closes first, so the address sheet and the new-link
+   * question go back to the three choices, and those close. Nothing closes while a write is sent.
+   */
+  const closeInvite = () => {
+    const state = snapshot.invite;
+    if (state.status === 'email' || state.status === 'confirm') {
+      publish({
+        ...snapshot,
+        invite: { ...state, status: 'open', email: '', emailError: null, message: null },
+      });
+      return;
+    }
+    if (state.status !== 'open') return;
+    inviteRequest += 1;
+    publish({ ...snapshot, invite: closedInvite() });
+  };
+  /** Invite by email: the address sheet, online only. */
+  const startInviteByEmail = () => {
+    const state = snapshot.invite;
+    if (state.status !== 'open' || snapshot.offline.active) return;
+    publish({ ...snapshot, invite: { ...state, status: 'email', email: '', emailError: null } });
+  };
+  /** The address changed; nothing is sent until Send invitation. */
+  const changeInviteEmail = (email: string) => {
+    const state = snapshot.invite;
+    if (state.status !== 'email') return;
+    publish({ ...snapshot, invite: { ...state, email, emailError: null, message: null } });
+  };
+  /** Make a new link: asks first, online only, since the current link stops working. */
+  const reviewNewInviteLink = () => {
+    const state = snapshot.invite;
+    if (state.status !== 'open' || snapshot.offline.active) return;
+    publish({ ...snapshot, invite: { ...state, status: 'confirm', message: null } });
+  };
+  /** The Invite sheet's Snackbar went, after its time, dismissed or its Share taken. */
+  const dismissInviteDone = () => {
+    if (snapshot.invite.done !== null)
+      publish({
+        ...snapshot,
+        invite:
+          snapshot.invite.status === 'closed' ? closedInvite() : { ...snapshot.invite, done: null },
+      });
+  };
+
+  /**
+   * Send invitation (#1307): one address, checked with the server's own rule, sent once, online and
+   * only on the member's tap. Any member may invite. The server keeps a pending invitation and
+   * sends no email; the sheet closes with a Snackbar naming the address. Already invited, or an
+   * address the server refuses, is said at the field in the server's words. A dropped request is
+   * said on the sheet and never sent again: Send again would be refused as already invited if it
+   * went.
+   */
+  const sendInvitation = async () => {
+    const state = snapshot.invite,
+      group = shownGroup(snapshot);
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      state.status !== 'email' ||
+      !group ||
+      group.id !== state.groupId ||
+      route.screen !== state.screen ||
+      snapshot.offline.active
+    )
+      return;
+    const email = inviteEmail(state.email);
+    if (!email) return;
+    const invalid = inviteEmailError(email);
+    if (invalid) {
+      publish({ ...snapshot, invite: { ...state, emailError: invalid, message: null } });
+      return;
+    }
+    const owner = generation,
+      attempt = inviteRequest,
+      groupId = group.id,
+      screen = state.screen;
+    publish({
+      ...snapshot,
+      invite: { ...state, email, status: 'sending', emailError: null, message: null },
+    });
+    try {
+      const answer = await request(`/api/groups/${groupId}/invite`, owner, {
+        method: 'POST',
+        body: { email },
+      });
+      if (!inviteStill(owner, attempt, groupId, 'sending'))
+        return settleInvite(owner, attempt, 'sending');
+      let sentTo = email;
+      try {
+        sentTo = parseSentInvitation(answer).email;
+      } catch {
+        // Sent: the address typed names it.
+      }
+      publish({
+        ...snapshot,
+        invite: closedInvite({ kind: 'sent', message: inviteWords.sent(sentTo) }, groupId, screen),
+      });
+    } catch (error) {
+      if (error instanceof Superseded || !inviteStill(owner, attempt, groupId, 'sending'))
+        return settleInvite(owner, attempt, 'sending');
+      if (inviteGroupRefused(error)) {
+        publish({ ...snapshot, invite: closedInvite() });
+        return;
+      }
+      const at = snapshot.invite;
+      const field =
+        error instanceof RequestError && error.code === 'ALREADY_INVITED'
+          ? (error.serverMessage ?? refusalVocabulary.ALREADY_INVITED.words)
+          : error instanceof RequestError && error.status === 422
+            ? inviteWords.invalidEmail
+            : null;
+      publish({
+        ...snapshot,
+        invite: {
+          ...at,
+          status: 'email',
+          emailError: field,
+          message: field
+            ? null
+            : error instanceof RequestError && error.networkFailure
+              ? inviteWords.sendLost(PRODUCT_NAME)
+              : inviteWords.sendFailed(expenseFailureMessage(error, 'Please try again.')),
+        },
+      });
+    }
+  };
+
+  /**
+   * Make a new link, once confirmed (#1307): any member may, as on the web. The server replaces
+   * the link, and the old one stops working at once; a Snackbar offers to share the new one. Sent
+   * once, online and only on the member's tap. A lost reply is settled by reading the link again,
+   * never by posting again: a different link than before means it was made.
+   */
+  const makeNewInviteLink = async () => {
+    const state = snapshot.invite,
+      group = shownGroup(snapshot);
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      state.status !== 'confirm' ||
+      !group ||
+      group.id !== state.groupId ||
+      route.screen !== state.screen ||
+      snapshot.offline.active
+    )
+      return;
+    const owner = generation,
+      attempt = inviteRequest,
+      groupId = group.id,
+      screen = state.screen;
+    /** The link before, when the server said it in this opening: its code, or null for none. */
+    const before = state.linkKnown ? (state.link?.code ?? null) : undefined;
+    const made = (link: InviteLink | null) =>
+      publish({
+        ...snapshot,
+        invite: {
+          ...closedInvite({ kind: 'link', message: inviteWords.newLinkReady }, groupId, screen),
+          link,
+          linkKnown: link !== null,
+        },
+      });
+    publish({ ...snapshot, invite: { ...state, status: 'renewing', message: null } });
+    try {
+      const answer = await request(`/api/groups/${groupId}/invite-link`, owner, {
+        method: 'POST',
+        body: { expiresInDays: 7 },
+      });
+      if (!inviteStill(owner, attempt, groupId, 'renewing'))
+        return settleInvite(owner, attempt, 'renewing');
+      let link: InviteLink | null = null;
+      try {
+        link = checkedInviteLink(parseCurrentInviteLink(answer)) ?? null;
+      } catch {
+        // Made: Share reads it again.
+      }
+      made(link);
+      return;
+    } catch (error) {
+      if (error instanceof Superseded || !inviteStill(owner, attempt, groupId, 'renewing'))
+        return settleInvite(owner, attempt, 'renewing');
+      if (inviteGroupRefused(error)) {
+        publish({ ...snapshot, invite: closedInvite() });
+        return;
+      }
+      if (!(error instanceof RequestError && error.networkFailure)) {
+        publish({
+          ...snapshot,
+          invite: {
+            ...snapshot.invite,
+            status: 'confirm',
+            message: inviteWords.renewFailed(expenseFailureMessage(error, 'Please try again.')),
+          },
+        });
+        return;
+      }
+    }
+    // The reply was lost: read the link, never post again.
+    let reread: InviteLink | null | undefined;
+    try {
+      reread = await readCurrentInviteLink(groupId, owner);
+    } catch (error) {
+      if (error instanceof Superseded || !inviteStill(owner, attempt, groupId, 'renewing'))
+        return settleInvite(owner, attempt, 'renewing');
+      if (inviteGroupRefused(error)) {
+        publish({ ...snapshot, invite: closedInvite() });
+        return;
+      }
+      reread = undefined;
+    }
+    if (!inviteStill(owner, attempt, groupId, 'renewing'))
+      return settleInvite(owner, attempt, 'renewing');
+    if (reread && before !== undefined && reread.code !== before) {
+      made(reread);
+      return;
+    }
+    publish({
+      ...snapshot,
+      invite: {
+        ...snapshot.invite,
+        status: 'confirm',
+        ...(reread === undefined ? {} : { link: reread, linkKnown: true }),
+        message:
+          reread !== undefined && before !== undefined
+            ? inviteWords.renewNotMade
+            : inviteWords.renewUnknown(PRODUCT_NAME),
+      },
+    });
+  };
+
   /** The invitation screen, showing `invitation`. */
   const showInvitation = (invitation: MobileSnapshot['invitation']) =>
     navigate({ screen: 'invite' }, { invitation });
@@ -8183,6 +8498,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       return;
     }
     if (snapshot.creation.status === 'saving' || expenseNavigationBlocked()) return;
+    // The Invite sheet over a Group closes its top-most sheet first (#1307).
+    if (route.screen === 'group' && snapshot.invite.status !== 'closed') return closeInvite();
     switch (route.screen) {
       case 'expense':
         return closeExpense();
@@ -8191,6 +8508,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       case 'members':
         // Edit Group details closes first, and asks before unsaved edits go (#1305).
         if (snapshot.groupEdit.status !== 'closed') return closeGroupEdit();
+        // The Invite sheet's top-most sheet closes first (#1307).
+        if (snapshot.invite.status !== 'closed') return closeInvite();
         return snapshot.leave.status === 'closed' ? closeMembers() : cancelLeaveGroup();
       case 'profile':
         // Unsaved changes ask first; nothing closes while saving (#1306).
@@ -10142,6 +10461,14 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     touchCreationField,
     createGroup,
     loadInviteLink,
+    openInvite,
+    closeInvite,
+    startInviteByEmail,
+    changeInviteEmail,
+    sendInvitation,
+    reviewNewInviteLink,
+    makeNewInviteLink,
+    dismissInviteDone,
     openInvitation,
     joinInvitation,
     retryInvitation,
