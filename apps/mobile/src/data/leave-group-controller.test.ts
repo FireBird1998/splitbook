@@ -246,11 +246,13 @@ describe('Leave Group', () => {
     expect(seen.map(({ message }) => message).filter(Boolean)).toEqual([]);
     const sent = f.sent();
     expect(leaveRequests(sent)).toHaveLength(1);
-    // Home is read again after leaving.
-    expect(sent.slice(sent.indexOf(`POST /api/groups/${groupId}/leave`) + 1)).toEqual([
-      'GET /api/groups',
-      'GET /api/user/balances',
-    ]);
+    // Home is read again after leaving. Its invitations (#1308) are read once the Groups are
+    // listed, which may come after this point: that read has its own tests.
+    expect(
+      sent
+        .slice(sent.indexOf(`POST /api/groups/${groupId}/leave`) + 1)
+        .filter((call) => call !== 'GET /api/invitations'),
+    ).toEqual(['GET /api/groups', 'GET /api/user/balances']);
     expect(f.controller.getSnapshot()).toMatchObject({
       screen: 'groups',
       detail: { id: null, data: null },
