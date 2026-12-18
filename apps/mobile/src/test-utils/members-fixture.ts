@@ -56,12 +56,15 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
   backend.world.groups = [group];
   // An archived Group leaves every member's list and Home figures; its own read says archived.
   // A test may still set either outright.
-  let listed: WireGroups | null = null,
+  // The list is one array, so a Group the server adds to it (a joined invitation) stays listed.
+  let listed: WireGroups = [group],
+    listedOutright = false,
     home: unknown = null;
   Object.defineProperty(backend.world.groupsByAccount, alexId, {
-    get: () => listed ?? (archived() ? [] : [group]),
+    get: () => (listedOutright || !archived() ? listed : listed.filter((entry) => entry !== group)),
     set: (value: WireGroups) => {
       listed = value;
+      listedOutright = true;
     },
   });
   Object.defineProperty(backend.world, 'home', {
