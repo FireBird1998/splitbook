@@ -97,6 +97,10 @@ _Avoid_: assistant policy, AI setting
 A Group member with the admin role, which lets them change the Group's settings, Tags and members: making another member an admin or a member, and removing a member. Every other member has the member role and can still add Expenses and record payments. A Group always keeps an admin, so the last one makes someone else an admin before stepping down or leaving.
 _Avoid_: owner, moderator; promote and demote (the buttons say Make admin and Make member)
 
+**Invitation**:
+A member's request, by email address, that someone join their Group. It waits, pending, until the person signed in with that address answers it with Join or Decline, or it expires after seven days; no email is sent. An invite link is not an Invitation: anyone with the link can join.
+_Avoid_: invite (for the record), request
+
 **Debt**:
 What one member owes another, from just the Expenses and Settlements between the two of them, before Suggested payments simplify it.
 _Avoid_: pairwise balance, IOU

@@ -1047,6 +1047,8 @@ async function verify() {
         sends: invitationSends() - sendsBefore,
       },
     );
+    // The Groups Priya is invited to in this run, whose invitations the clean-up declines.
+    const invitedGroupIds = new Set<string>([household._id]);
     const priya = makeActor();
     try {
       await priya.controller.signIn('priya');
@@ -1060,6 +1062,16 @@ async function verify() {
         );
       };
       const pending = await pendingFor();
+      /** Priya's pending invitations to `groupId`, as the server reads them for her. */
+      const pendingInvitationsFor = async (groupId: string) => {
+        const response = await priya.authorized('/api/invitations');
+        observe(response.status === 200, 'Priya could not read her invitations.', {
+          status: response.status,
+        });
+        return parseInvitations(await response.json()).filter(
+          (invitation) => invitation.group?.id === groupId,
+        );
+      };
       observe(
         pending.length === 1 &&
           pending[0].email === priyaEmail &&
@@ -1136,13 +1148,132 @@ async function verify() {
         {},
       );
       checks.push('Make a new link replaces the link once, and the old code no longer joins');
+
+      // #1308: Priya's Home shows Alex's invitation to the Household; she joins it through the
+      // controller, sent once, and the Group is in her list from the server and she is a member.
+      const homeInvitation = (groupId: string) =>
+        priya.controller
+          .getSnapshot()
+          .homeInvitations.rows.find((invitation) => invitation.group?.id === groupId);
+      const answersSent = (invitationId: string) =>
+        priya.sent.filter((call) => call === `POST /api/invitations/${invitationId}`).length;
+      const membersOf = async (groupId: string) =>
+        groupRead
+          .parse(await (await alex.authorized(`/api/groups/${groupId}`)).json())
+          .data.members.map((member) => member.user._id);
+      await priya.controller.refresh('pull');
+      await settled(
+        () => homeInvitation(household._id) !== undefined,
+        'Priya’s Home invitations read',
+      );
+      const toHousehold = homeInvitation(household._id)!;
+      observe(
+        toHousehold.group?.name === householdName &&
+          toHousehold.group.category === 'home' &&
+          toHousehold.invitedBy !== null,
+        'Priya’s Home did not show the Household’s invitation with who invited her.',
+        { name: toHousehold.group?.name === householdName, category: toHousehold.group?.category },
+      );
+      await priya.controller.answerInvitation(toHousehold.id, 'accept');
+      const joined = priya.controller.getSnapshot();
+      observe(
+        joined.homeInvitations.status === 'idle' &&
+          joined.homeInvitations.done?.kind === 'joined' &&
+          joined.homeInvitations.done.groupId === household._id &&
+          homeInvitation(household._id) === undefined &&
+          joined.groups.data.some((group) => group.id === household._id) &&
+          answersSent(toHousehold.id) === 1,
+        'Join on Home did not join the Household once and list it from the server.',
+        {
+          status: joined.homeInvitations.status,
+          done: joined.homeInvitations.done?.kind ?? null,
+          notice: joined.homeInvitations.notice?.message ?? null,
+          listed: joined.groups.data.some((group) => group.id === household._id),
+          sends: answersSent(toHousehold.id),
+        },
+      );
+      observe(
+        (await membersOf(household._id)).includes(priyaId),
+        'The server did not make Priya a member of the Household.',
+        {},
+      );
+      checks.push(
+        'Join on Home joins once; the Group is listed from the server and she is a member',
+      );
+
+      // A second invitation, to a Trip of this run's, she declines; answering an invitation she
+      // already declined elsewhere shows the server's refusal and sends once.
+      const tripName = `Mobile 1308 invitation ${runId}`;
+      ownNames.add(tripName);
+      const created = await alex.authorized('/api/groups', 'POST', {
+        name: tripName,
+        category: 'trip',
+        defaultCurrency: 'INR',
+      });
+      observe(created.status === 201, 'Alex could not create the Trip to invite Priya to.', {
+        status: created.status,
+      });
+      const tripId = id.parse(((await created.json()) as { data: { _id: unknown } }).data._id);
+      invitedGroupIds.add(tripId);
+      const inviteToTrip = async () => {
+        const response = await alex.authorized(`/api/groups/${tripId}/invite`, 'POST', {
+          email: priyaEmail,
+        });
+        await response.arrayBuffer();
+        observe(response.status === 201, 'Alex could not invite Priya to the Trip.', {
+          status: response.status,
+        });
+        await priya.controller.refresh('pull');
+        await settled(() => homeInvitation(tripId) !== undefined, 'Priya’s Home invitations read');
+        return homeInvitation(tripId)!;
+      };
+      const toTrip = await inviteToTrip();
+      observe(toTrip.group?.category === 'trip', 'The Trip’s invitation lost its Theme.', {});
+      await priya.controller.answerInvitation(toTrip.id, 'decline');
+      const declined = priya.controller.getSnapshot();
+      const stillPending = (await pendingInvitationsFor(tripId)).length;
+      observe(
+        declined.homeInvitations.done?.message === 'Invitation declined' &&
+          homeInvitation(tripId) === undefined &&
+          !declined.groups.data.some((group) => group.id === tripId) &&
+          answersSent(toTrip.id) === 1 &&
+          stillPending === 0,
+        'Decline on Home did not decline the invitation once.',
+        {
+          done: declined.homeInvitations.done?.kind ?? null,
+          sends: answersSent(toTrip.id),
+          pending: stillPending,
+        },
+      );
+      observe(!(await membersOf(tripId)).includes(priyaId), 'Declining made Priya a member.', {});
+      const reinvited = await inviteToTrip();
+      // Answered elsewhere, as on her other device, before she taps Join here.
+      const elsewhere = await priya.authorized(`/api/invitations/${reinvited.id}`, 'POST', {
+        action: 'decline',
+      });
+      await elsewhere.arrayBuffer();
+      observe(elsewhere.status === 200, 'Priya could not decline the invitation elsewhere.', {
+        status: elsewhere.status,
+      });
+      await priya.controller.answerInvitation(reinvited.id, 'accept');
+      const refused = priya.controller.getSnapshot().homeInvitations;
+      observe(
+        refused.notice?.message === 'Invitation is no longer pending' &&
+          refused.done === null &&
+          homeInvitation(tripId) === undefined &&
+          answersSent(reinvited.id) === 1 &&
+          !(await membersOf(tripId)).includes(priyaId),
+        'Answering an invitation already answered did not show the server’s refusal once.',
+        { notice: refused.notice?.message ?? null, sends: answersSent(reinvited.id) },
+      );
+      checks.push('Decline on Home declines once; an invitation already answered is refused');
     } finally {
       // Priya declines this run's invitations, so her Home keeps none of them.
       if (priya.controller.getSnapshot().auth.status === 'authenticated') {
         const response = await priya.authorized('/api/invitations');
         if (response.ok)
-          for (const invitation of parseInvitations(await response.json()).filter(
-            (each) => each.group?.id === household._id,
+          for (const invitation of parseInvitations(await response.json()).filter((each) =>
+            invitedGroupIds.has(each.group?.id ?? ''),
           ))
             await (
               await priya.authorized(`/api/invitations/${invitation.id}`, 'POST', {
