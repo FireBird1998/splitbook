@@ -22,7 +22,8 @@ const groupId = 'b00000000000000000000001';
 const link = {
   code: 'deadbeef',
   url: 'http://localhost:4138/join/deadbeef',
-  expiresAt: new Date('2026-12-22T12:00:00.000Z'),
+  // Local noon, so the day reads the same in every time zone.
+  expiresAt: new Date(2026, 11, 22, 12),
 };
 const now = Date.parse('2026-12-18T12:00:00.000Z');
 const opened = (more: Partial<InviteState> = {}): InviteState => ({
@@ -136,7 +137,7 @@ describe('The Invite sheet', () => {
     // Another year's date says its year.
     expect(
       shareLinkMeta(
-        { link: { ...link, expiresAt: new Date('2027-01-02T12:00:00Z') }, linkKnown: true },
+        { link: { ...link, expiresAt: new Date(2027, 0, 2, 12) }, linkKnown: true },
         now,
       ).replace(/\u00a0/g, ' '),
     ).toBe('Anyone with the link can join · expires 2 Jan 2027');
