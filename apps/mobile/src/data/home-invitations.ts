@@ -188,7 +188,8 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
     },
     retry: false,
     staleTime: 30_000,
-    gcTime: 5 * 60_000,
+    // As the app's other reads: no collection timer, which would hold a finished process open.
+    gcTime: Infinity,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,
   });
