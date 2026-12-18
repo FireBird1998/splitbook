@@ -1065,12 +1065,14 @@ const HomeScreen = memo(function HomeScreen() {
           <ContinueDrafts drafts={state.drafts} disabled={checking} onOpen={openDraft} />
         )}
         {/* Invitations to Join or Decline, above the Groups, only while there are any (#1308). */}
-        <HomeInvitations
-          state={state.homeInvitations}
-          offline={state.offline.active}
-          onJoin={joinInvitation}
-          onDecline={declineInvitation}
-        />
+        {state.homeInvitations.rows.length || state.homeInvitations.notice ? (
+          <HomeInvitations
+            state={state.homeInvitations}
+            offline={state.offline.active}
+            onJoin={joinInvitation}
+            onDecline={declineInvitation}
+          />
+        ) : null}
         <HomeGroups
           groups={state.groups}
           byGroup={state.home.byGroup}

@@ -1382,8 +1382,8 @@ describe('App invitations on Home (#1308)', () => {
   };
 
   it('shows the card above the Groups; Join lists the Group and its Snackbar opens it', async () => {
-    let app!: Awaited<ReturnType<typeof renderApp>>;
-    app = await renderApp(invited(() => app.world));
+    // The world is read only when Join is answered, after the App has rendered.
+    const app: Awaited<ReturnType<typeof renderApp>> = await renderApp(invited(() => app.world));
     await settle(Promise.resolve(app.controller.refresh('pull')));
     const text = app.text();
     expect(text).toMatch(/Invitations\s·\s1/);
@@ -1407,8 +1407,8 @@ describe('App invitations on Home (#1308)', () => {
   });
 
   it('Decline removes the card with a Snackbar and no Undo', async () => {
-    let app!: Awaited<ReturnType<typeof renderApp>>;
-    app = await renderApp(invited(() => app.world));
+    // The world is read only when Join is answered, after the App has rendered.
+    const app: Awaited<ReturnType<typeof renderApp>> = await renderApp(invited(() => app.world));
     await settle(Promise.resolve(app.controller.refresh('pull')));
     await app.press('Decline the invitation to Goa trip');
     expect(app.text()).toContain('Invitation declined');
