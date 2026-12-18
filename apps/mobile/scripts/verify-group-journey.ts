@@ -578,6 +578,171 @@ async function verify() {
     await alex.controller.back();
     checks.push('Edit Group details sends only the changes, is read back and is admin only');
 
+    // #1309: the Household's Currencies, with nothing recorded yet. Alex adds EUR and JPY, then
+    // changes the Main currency to USD and back, each read back from the server. Sam, a member,
+    // is offered neither Remove nor Change and sends nothing; the server refuses his removal. Alex
+    // confirms a change to GBP, but records an Expense of his own in EUR before sending it: the
+    // server refuses the change as locked, and the screen then reads the lock. Removing EUR is
+    // refused in the server's sentence and it stays; JPY, which nothing uses, is removed.
+    const householdCurrencies = `/api/groups/${household._id}/currencies`;
+    const currencySettings = z.object({
+      status: z.literal(200),
+      data: z.object({
+        mainCurrency: z.object({ code: z.string(), locked: z.boolean() }),
+        extraCurrencies: z.array(z.object({ code: z.string() })),
+      }),
+    });
+    const serverCurrencies = async () => {
+      const response = await alex.authorized(householdCurrencies);
+      observe(response.status === 200, 'Could not read the Household’s currencies back.', {
+        status: response.status,
+      });
+      const { data } = currencySettings.parse(await response.json());
+      return { main: data.mainCurrency, extras: data.extraCurrencies.map(({ code }) => code) };
+    };
+    const alexCurrencies = () => alex.controller.getSnapshot().groupCurrencies.data;
+    const changeMain = async (code: string) => {
+      alex.controller.openMainCurrencyChange();
+      alex.controller.chooseMainCurrency(code);
+      await alex.controller.changeMainCurrency();
+    };
+    await alex.controller.openCurrencies(household._id);
+    observe(
+      alexCurrencies()?.mainCurrency.code === 'INR' &&
+        alexCurrencies()?.mainCurrency.locked === false,
+      'The Household’s Currencies did not open unlocked in INR.',
+      { main: alexCurrencies()?.mainCurrency ?? null },
+    );
+    for (const code of ['EUR', 'JPY'])
+      observe(await alex.controller.addGroupCurrency(code), 'Could not add an Extra currency.', {
+        code,
+      });
+    const mainBodiesBefore = alex.groupPatchBodies.length;
+    await changeMain('USD');
+    const toUsd = await serverCurrencies();
+    observe(
+      alex.controller.getSnapshot().currencyAdmin.done === 'The Main currency is now USD' &&
+        alexCurrencies()?.mainCurrency.code === 'USD' &&
+        alex.controller.getSnapshot().detail.data?.defaultCurrency === 'USD' &&
+        toUsd.main.code === 'USD' &&
+        toUsd.extras.join() === 'EUR,JPY',
+      'Changing the Main currency did not reach the server or was not read back.',
+      {
+        status: alex.controller.getSnapshot().currencyAdmin.status,
+        message: alex.controller.getSnapshot().currencyAdmin.message,
+        server: toUsd.main.code,
+      },
+    );
+    await changeMain('INR');
+    observe(
+      alexCurrencies()?.mainCurrency.code === 'INR' &&
+        (await serverCurrencies()).main.code === 'INR',
+      'Changing the Main currency back to INR did not reach the server.',
+      { status: alex.controller.getSnapshot().currencyAdmin.status },
+    );
+    assert.deepEqual(alex.groupPatchBodies.slice(mainBodiesBefore), [
+      { defaultCurrency: 'USD' },
+      { defaultCurrency: 'INR' },
+    ]);
+    const samCurrencyWrites = () =>
+      sam.sent.filter(
+        (call) =>
+          (call.startsWith('DELETE ') && call.includes('/currencies/')) ||
+          call === `PATCH /api/groups/${household._id}`,
+      ).length;
+    const samCurrencyWritesBefore = samCurrencyWrites();
+    await sam.controller.openGroup(household._id);
+    await sam.controller.openCurrencies(household._id);
+    sam.controller.reviewRemoveCurrency('JPY');
+    await sam.controller.removeCurrency();
+    sam.controller.openMainCurrencyChange();
+    await sam.controller.changeMainCurrency();
+    observe(
+      sam.controller.getSnapshot().currenciesOpenFor === household._id &&
+        sam.controller.getSnapshot().currencyAdmin.status === 'closed' &&
+        samCurrencyWrites() === samCurrencyWritesBefore,
+      'A member who is not an admin could remove a currency or change the Main currency.',
+      { status: sam.controller.getSnapshot().currencyAdmin.status },
+    );
+    const samRemoval = await sam.authorized(`${householdCurrencies}/JPY`, 'DELETE');
+    observe(samRemoval.status === 403, 'The server let a member remove an Extra currency.', {
+      status: samRemoval.status,
+    });
+    sam.controller.closeCurrencies();
+    // Confirmed before the Expense, sent after it: the phone still shows the Main currency unlocked.
+    alex.controller.openMainCurrencyChange();
+    alex.controller.chooseMainCurrency('GBP');
+    const currencyTagId = z
+      .object({ data: z.object({ tags: z.array(z.object({ _id: id })) }) })
+      .parse(await (await alex.authorized(`/api/groups/${household._id}`)).json()).data.tags[0]._id;
+    // Alex's own Expense, paid and shared by him alone, so no balance is left between them.
+    const euroExpense = await alex.authorized(`/api/groups/${household._id}/expenses`, 'POST', {
+      description: 'Mobile 1309 euro cost',
+      amount: 12,
+      currency: 'EUR',
+      date: new Date().toISOString(),
+      category: 'other',
+      tagId: currencyTagId,
+      paidBy: [{ user: alexId, amount: 12 }],
+      splitMethod: 'unequal',
+      splitBetween: [{ user: alexId, amount: 12 }],
+    });
+    observe(euroExpense.status === 201, 'Could not record an Expense in EUR.', {
+      status: euroExpense.status,
+    });
+    await alex.controller.changeMainCurrency();
+    const lockedChange = alex.controller.getSnapshot().currencyAdmin;
+    observe(
+      lockedChange.status === 'refused' &&
+        lockedChange.message === 'Currency cannot change after this Group has financial records.' &&
+        alexCurrencies()?.mainCurrency.locked === true &&
+        (await serverCurrencies()).main.code === 'INR',
+      'A Main currency change after money was recorded was not refused in the server’s words.',
+      { status: lockedChange.status, message: lockedChange.message },
+    );
+    alex.controller.closeCurrencyAdmin();
+    alex.controller.reviewRemoveCurrency('EUR');
+    await alex.controller.removeCurrency();
+    const inUse = alex.controller.getSnapshot().currencyAdmin;
+    observe(
+      inUse.status === 'refused' &&
+        inUse.message === `EUR can’t be removed while ${householdName} uses it.` &&
+        alexCurrencies()?.extraCurrencies.some(({ code }) => code === 'EUR') === true &&
+        (await serverCurrencies()).extras.includes('EUR'),
+      'Removing a currency in use was not refused in the server’s sentence.',
+      { status: inUse.status, message: inUse.message },
+    );
+    alex.controller.closeCurrencyAdmin();
+    alex.controller.reviewRemoveCurrency('JPY');
+    await alex.controller.removeCurrency();
+    const afterCurrencyRemoval = await serverCurrencies();
+    observe(
+      alex.controller.getSnapshot().currencyAdmin.done === 'JPY removed' &&
+        alexCurrencies()
+          ?.extraCurrencies.map(({ code }) => code)
+          .join() === 'EUR' &&
+        afterCurrencyRemoval.extras.join() === 'EUR',
+      'Removing an unused Extra currency did not reach the server or was not read back.',
+      {
+        status: alex.controller.getSnapshot().currencyAdmin.status,
+        message: alex.controller.getSnapshot().currencyAdmin.message,
+        server: afterCurrencyRemoval.extras,
+      },
+    );
+    const currencyActivity = await alex.authorized(`/api/groups/${household._id}/activity`);
+    const currencyActivityText = await currencyActivity.text();
+    observe(
+      currencyActivity.status === 200 &&
+        currencyActivityText.includes('alternateCurrencies') &&
+        currencyActivityText.includes('defaultCurrency'),
+      'Activity did not record the currency changes.',
+      { status: currencyActivity.status },
+    );
+    alex.controller.closeCurrencies();
+    checks.push(
+      'An admin changes the Main currency until money is recorded and removes an unused Extra currency; in use, locked and member refusals hold',
+    );
+
     // #1253: Alex removes Sam on Members. Sam owes him first, so the server refuses in its own
     // words, with Balances; once Sam has paid him back, the removal goes through and is read back.
     // Sam then rejoins by the invite link, for the checks after this one.

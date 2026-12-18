@@ -36,6 +36,7 @@ import {
   groupEditShown,
   type GroupEditFields,
 } from './group-edit';
+import { closedCurrencyAdmin, currencyAdminWords, mainCurrencyChoices } from './currency-admin';
 import { recurringNames } from '@splitbook/shared/refusals';
 import { z } from 'zod';
 import type { MemberRole } from '@splitbook/shared/types';
@@ -558,6 +559,7 @@ function cleanSnapshot(auth: MobileSnapshot['auth']): FreshSnapshot {
       message: null,
       refreshedAt: null,
     },
+    currencyAdmin: closedCurrencyAdmin(),
     tagsOpenFor: null,
     toReview: emptyToReview(),
     offline: { active: false, refreshedAt: null, message: null },
@@ -986,6 +988,41 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
         next.detail.status === 'denied')
     )
       next = { ...next, currenciesOpenFor: null };
+    // An admin's currency change, and its Snackbar, belong to the Currencies they were made on
+    // (#1309). A read meanwhile showing the admin a member, or the Main currency locked, leaves
+    // nothing to send: it says so.
+    if (next.currencyAdmin.groupId && next.currenciesOpenFor !== next.currencyAdmin.groupId)
+      next = { ...next, currencyAdmin: closedCurrencyAdmin() };
+    const currencyAdmin = next.currencyAdmin,
+      readForCurrencies = next.detail.data,
+      currenciesRead = next.groupCurrencies;
+    if (['confirm', 'choosing', 'error'].includes(currencyAdmin.status)) {
+      if (
+        readForCurrencies?.id === currencyAdmin.groupId &&
+        !isGroupAdmin(readForCurrencies, next.auth.user?.id)
+      )
+        next = {
+          ...next,
+          currencyAdmin: {
+            ...currencyAdmin,
+            status: 'refused',
+            message: noLongerAdmin(readForCurrencies.name),
+          },
+        };
+      else if (
+        currencyAdmin.kind === 'main' &&
+        currenciesRead.groupId === currencyAdmin.groupId &&
+        currenciesRead.data?.mainCurrency.locked
+      )
+        next = {
+          ...next,
+          currencyAdmin: {
+            ...currencyAdmin,
+            status: 'refused',
+            message: currencyAdminWords.mainLocked(currenciesRead.data.mainCurrency.code),
+          },
+        };
+    }
     if (
       next.headerSettings &&
       (next.screen !== 'group' ||
@@ -6823,6 +6860,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       groupId: string;
       /** The member written to; none for the Group's own settings (#1305). */
       userId?: string;
+      /** Another admin write under the Group, such as removing an Extra currency (#1309). */
+      path?: string;
       options: RequestOptions;
       outdated: string[];
     },
@@ -6835,9 +6874,10 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       answer: unknown = null;
     try {
       answer = await request(
-        write.userId
-          ? `/api/groups/${write.groupId}/members/${write.userId}`
-          : `/api/groups/${write.groupId}`,
+        write.path ??
+          (write.userId
+            ? `/api/groups/${write.groupId}/members/${write.userId}`
+            : `/api/groups/${write.groupId}`),
         owner,
         write.options,
       ).finally(() => {
@@ -8352,8 +8392,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     }
   };
   /**
-   * Reads the Group for Members and Group details and shows it there. Null once that page is no
-   * longer the one it was read for. A Group that no longer lists the member is forgotten, as a
+   * Reads the Group for Members and Group details, or for the Group view under its Currencies
+   * (#1309), and shows it there. Null once that page is no longer the one it was read for. A Group that no longer lists the member is forgotten, as a
    * refusal is, and throws as one.
    */
   const readMembersGroup = async (
@@ -8362,7 +8402,12 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     { fresh, wanted }: { fresh: boolean; wanted: () => boolean },
   ) => {
     const group = parseGroup(await groupQueries.readGroup(groupId, owner, { fresh, wanted }));
-    if (!current(owner) || !wanted() || snapshot.screen !== 'members') return null;
+    if (
+      !current(owner) ||
+      !wanted() ||
+      (snapshot.screen !== 'members' && snapshot.screen !== 'group')
+    )
+      return null;
     if (group.id !== groupId)
       throw new RequestError('The server returned a different Group. Please retry.', 500);
     if (!group.members.some((member) => member.user.id === snapshot.auth.user?.id)) {
@@ -8788,6 +8833,335 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       });
     }
   };
+  /** Changes whenever an admin's currency change opens, closes or is sent (#1309). */
+  let currencyAdminRequest = 0;
+  /** The session whose currency change is sent and not yet answered: one at a time. */
+  let currencySending: number | null = null;
+  /**
+   * The Currencies an admin may change now (#1309): open over their Group's view, read, online,
+   * and nothing else being sent there. Null otherwise.
+   */
+  const currenciesAdmin = () => {
+    const group = shownGroup(snapshot),
+      groupId = snapshot.currenciesOpenFor,
+      read = snapshot.groupCurrencies;
+    if (
+      snapshot.auth.status !== 'authenticated' ||
+      snapshot.screen !== 'group' ||
+      !group ||
+      !groupId ||
+      group.id !== groupId ||
+      !isGroupAdmin(group, snapshot.auth.user?.id) ||
+      snapshot.offline.active ||
+      read.groupId !== groupId ||
+      !read.data ||
+      snapshot.currencyAdd.status === 'adding' ||
+      currencySending === generation
+    )
+      return null;
+    return { group, settings: read.data };
+  };
+  /** Remove on an Extra currency (#1309): asks first, naming the currency and the Group. */
+  const reviewRemoveCurrency = (code: string) => {
+    const admin = currenciesAdmin();
+    if (
+      !admin ||
+      snapshot.currencyAdmin.status !== 'closed' ||
+      !admin.settings.extraCurrencies.some((extra) => extra.code === code)
+    )
+      return;
+    currencyAdminRequest += 1;
+    publish({
+      ...snapshot,
+      currencyAdmin: {
+        ...closedCurrencyAdmin(),
+        groupId: admin.group.id,
+        kind: 'remove',
+        status: 'confirm',
+        code,
+      },
+    });
+  };
+  /** Change on the Main currency (#1309): the currency sheet, only while nothing locks it. */
+  const openMainCurrencyChange = () => {
+    const admin = currenciesAdmin();
+    if (!admin || admin.settings.mainCurrency.locked || snapshot.currencyAdmin.status !== 'closed')
+      return;
+    currencyAdminRequest += 1;
+    publish({
+      ...snapshot,
+      currencyAdmin: {
+        ...closedCurrencyAdmin(),
+        groupId: admin.group.id,
+        kind: 'main',
+        status: 'choosing',
+        from: admin.settings.mainCurrency.code,
+      },
+    });
+  };
+  /** A currency chosen in the sheet: its confirm names the old and the new; nothing is sent. */
+  const chooseMainCurrency = (code: string) => {
+    const state = snapshot.currencyAdmin,
+      admin = currenciesAdmin();
+    if (
+      !admin ||
+      state.kind !== 'main' ||
+      state.status !== 'choosing' ||
+      !mainCurrencyChoices(admin.settings).some((choice) => choice.code === code)
+    )
+      return;
+    publish({ ...snapshot, currencyAdmin: { ...state, status: 'confirm', code, message: null } });
+  };
+  /** Back on the Main currency's confirm: the currency sheet again. */
+  const backToMainCurrencies = () => {
+    const state = snapshot.currencyAdmin;
+    if (state.kind === 'main' && (state.status === 'confirm' || state.status === 'error'))
+      publish({ ...snapshot, currencyAdmin: { ...state, status: 'choosing', message: null } });
+  };
+  /** Cancel, Close or OK on either sheet; not while the change is sent. */
+  const closeCurrencyAdmin = () => {
+    const state = snapshot.currencyAdmin;
+    if (state.status === 'closed' || state.status === 'sending') return;
+    currencyAdminRequest += 1;
+    publish({ ...snapshot, currencyAdmin: closedCurrencyAdmin() });
+  };
+  /** The Currencies' Snackbar went, after its time or dismissed. */
+  const dismissCurrencyAdminDone = () => {
+    if (snapshot.currencyAdmin.done !== null)
+      publish({ ...snapshot, currencyAdmin: { ...snapshot.currencyAdmin, done: null } });
+  };
+  /**
+   * The Group's currencies read again from the server after a change, and shown: null when only
+   * this phone's copy answered, or nothing did, or the Currencies closed meanwhile.
+   */
+  const readCurrenciesAgain = async (groupId: string, onPage: () => boolean) => {
+    try {
+      const answer = (await queryClient.fetchQuery({
+        ...groupQueries.currenciesOptions(groupId),
+        staleTime: 0,
+      })) as Envelope;
+      if (!onPage() || answer.source !== 'network') return null;
+      const data = groupQueries.currenciesOf(answer.value);
+      publish({
+        ...snapshot,
+        groupCurrencies: {
+          groupId,
+          status: 'ready',
+          data,
+          message: null,
+          refreshedAt: answer.refreshedAt,
+          restored: false,
+        },
+      });
+      return data;
+    } catch {
+      return null;
+    }
+  };
+  /**
+   * Sends an admin's currency change through the Group settings write (#1305), once: the Group is
+   * read again whatever the answer, then its currencies, so the screen shows the server's list.
+   * Null once the Currencies closed or the session ended meanwhile.
+   */
+  const sendCurrencyChange = async (
+    groupId: string,
+    write: { path?: string; options: RequestOptions; outdated: string[] },
+  ) => {
+    const owner = generation,
+      attempt = ++currencyAdminRequest;
+    const onPage = () =>
+      current(owner) &&
+      attempt === currencyAdminRequest &&
+      snapshot.screen === 'group' &&
+      snapshot.currenciesOpenFor === groupId;
+    publish({
+      ...snapshot,
+      currencyAdmin: { ...snapshot.currencyAdmin, status: 'sending', message: null },
+    });
+    currencySending = owner;
+    const sent = await sendMemberWrite({ groupId, ...write }, owner, onPage, () =>
+      publish({ ...snapshot, currencyAdmin: closedCurrencyAdmin() }),
+    ).finally(() => {
+      if (currencySending === owner) currencySending = null;
+    });
+    if (!sent) {
+      if (
+        current(owner) &&
+        attempt === currencyAdminRequest &&
+        latest().currencyAdmin.status === 'sending'
+      )
+        publish({ ...snapshot, currencyAdmin: closedCurrencyAdmin() });
+      return null;
+    }
+    return { ...sent, onPage };
+  };
+  /** The server's own sentence for a refusal with this code, when it sent one. */
+  const refusalSentence = (failure: unknown, code: string) =>
+    failure instanceof RequestError && failure.code === code
+      ? failure.serverMessage?.trim() || null
+      : null;
+  /**
+   * Remove on the confirm (#1309): an admin removes an Extra currency nothing uses, sent once and
+   * online. The list shown afterwards is the server's: its answer, or a read after a refusal. A
+   * currency still in use, or the Main currency, is refused in the server's sentence and stays;
+   * one no longer listed counts as removed already. A dropped request is reported and never sent
+   * again; a reply lost on the way back counts as made only once the read shows it gone.
+   */
+  const removeCurrency = async () => {
+    const state = snapshot.currencyAdmin,
+      admin = currenciesAdmin();
+    if (
+      !admin ||
+      state.kind !== 'remove' ||
+      !state.code ||
+      state.groupId !== admin.group.id ||
+      (state.status !== 'confirm' && state.status !== 'error')
+    )
+      return;
+    const groupId = admin.group.id,
+      code = state.code;
+    const sent = await sendCurrencyChange(groupId, {
+      path: `${groupCurrenciesPath(groupId)}/${encodeURIComponent(code)}`,
+      options: { method: 'DELETE' },
+      // The Group, its currencies and its Activity.
+      outdated: [`group:${groupId}`, `ledger:${groupId}`],
+    });
+    if (!sent) return;
+    const { failure, answer, replyLost, lostAdminIn, onPage } = sent;
+    let settings: ReturnType<typeof groupQueries.currenciesOf> | null = null;
+    if (failure === null)
+      try {
+        // The server's answer is the Group's currencies as they are now: their read.
+        settings = groupQueries.currenciesOf(answer);
+        const verified = groupQueries.currenciesAnswered(groupId, answer);
+        publish({
+          ...snapshot,
+          groupCurrencies: {
+            groupId,
+            status: 'ready',
+            data: settings,
+            message: null,
+            refreshedAt: verified.refreshedAt,
+            restored: false,
+          },
+        });
+      } catch {
+        // Removed; the read below shows it.
+      }
+    settings ??= await readCurrenciesAgain(groupId, onPage);
+    if (!onPage()) return;
+    const listed = settings?.extraCurrencies.some((extra) => extra.code === code);
+    const done = (words: string) =>
+      publish({ ...snapshot, currencyAdmin: closedCurrencyAdmin(words, groupId) });
+    if (failure === null || (replyLost && settings && !listed))
+      return done(currencyAdminWords.removed(code));
+    // Not listed by the server any more: removed already, by another admin or an earlier tap.
+    if (settings && !listed) return done(currencyAdminWords.alreadyRemoved(code));
+    const latestState = latest().currencyAdmin;
+    const refused = (message: string) =>
+      publish({ ...snapshot, currencyAdmin: { ...latestState, status: 'refused', message } });
+    if (lostAdminIn) return refused(noLongerAdmin(lostAdminIn));
+    const sentence =
+      refusalSentence(failure, 'CURRENCY_IN_USE') ?? refusalSentence(failure, 'CURRENCY_IS_MAIN');
+    if (sentence) return refused(sentence);
+    publish({
+      ...snapshot,
+      currencyAdmin: {
+        ...latestState,
+        status: 'error',
+        message: replyLost
+          ? currencyAdminWords.removeDropped(code, !!settings)
+          : `${currencyAdminWords.removeFailed(code)} ${
+              failure instanceof RequestError && [403, 404].includes(failure.status)
+                ? 'Please try again.'
+                : expenseFailureMessage(failure, 'Please try again.')
+            }`,
+      },
+    });
+  };
+  /**
+   * Change to … on the Main currency's confirm (#1309): the Group settings write (#1305) with the
+   * new Main currency alone, sent once and online. The Group and its currencies are read again
+   * whatever the answer, so the screen shows the server's Main currency, lock and Extra
+   * currencies. Money recorded meanwhile is refused in the server's words; a currency the server
+   * refuses as an Extra one is said at the choice; a dropped request is reported, never resent.
+   */
+  const changeMainCurrency = async () => {
+    const state = snapshot.currencyAdmin,
+      admin = currenciesAdmin();
+    if (
+      !admin ||
+      state.kind !== 'main' ||
+      !state.code ||
+      state.groupId !== admin.group.id ||
+      (state.status !== 'confirm' && state.status !== 'error') ||
+      admin.settings.mainCurrency.locked
+    )
+      return;
+    const groupId = admin.group.id,
+      code = state.code;
+    const sent = await sendCurrencyChange(groupId, {
+      options: { method: 'PATCH', body: { defaultCurrency: code } },
+      // The Group, its ledger reads in their currency, and its figures on Home and the list.
+      outdated: [`group:${groupId}`, `ledger:${groupId}`, 'groups', 'home'],
+    });
+    if (!sent) return;
+    const { failure, answer, reread, replyLost, lostAdminIn, onPage } = sent;
+    let shown: MobileGroup | null = reread;
+    if (failure === null && !reread)
+      try {
+        // The server's answer stands as the Group's read when the read after it couldn't land.
+        shown = parseGroup(answer);
+        const verified = groupQueries.groupAnswered(groupId, answer);
+        publish({
+          ...snapshot,
+          detail: { ...snapshot.detail, data: shown, refreshedAt: verified.refreshedAt },
+        });
+      } catch {
+        // Changed; the next read shows it.
+      }
+    const settings = await readCurrenciesAgain(groupId, onPage);
+    if (!onPage()) return;
+    const made =
+      failure === null ||
+      (replyLost && (settings?.mainCurrency.code ?? shown?.defaultCurrency) === code);
+    if (made) {
+      publish({
+        ...snapshot,
+        currencyAdmin: closedCurrencyAdmin(currencyAdminWords.mainChanged(code), groupId),
+      });
+      return;
+    }
+    const latestState = latest().currencyAdmin;
+    const locked = refusalSentence(failure, 'CURRENCY_LOCKED');
+    if (lostAdminIn || locked) {
+      publish({
+        ...snapshot,
+        currencyAdmin: {
+          ...latestState,
+          status: 'refused',
+          message: lostAdminIn ? noLongerAdmin(lostAdminIn) : locked,
+        },
+      });
+      return;
+    }
+    publish({
+      ...snapshot,
+      currencyAdmin: {
+        ...latestState,
+        status: 'error',
+        message:
+          refusalSentence(failure, 'INVALID_GROUP_CURRENCIES') ??
+          (replyLost
+            ? currencyAdminWords.mainDropped(code, !!settings)
+            : `${currencyAdminWords.mainFailed(code)} ${
+                failure instanceof RequestError && [403, 404].includes(failure.status)
+                  ? 'Please try again.'
+                  : expenseFailureMessage(failure, 'Please try again.')
+              }`),
+      },
+    });
+  };
   const openHeaderSettings = () => {
     const group = snapshot.detail.data;
     if (!headerScenesEnabled() || snapshot.screen !== 'group' || !group) return;
@@ -8877,6 +9251,8 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
   };
 
   const closeCurrencies = () => {
+    // Held while an admin's currency change is sent (#1309).
+    if (snapshot.currencyAdmin.status === 'sending') return;
     if (snapshot.currenciesOpenFor) publish({ ...snapshot, currenciesOpenFor: null });
   };
 
@@ -9727,6 +10103,14 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     discardGroupEdit,
     dismissGroupEditDone,
     saveGroupEdit,
+    reviewRemoveCurrency,
+    openMainCurrencyChange,
+    chooseMainCurrency,
+    backToMainCurrencies,
+    closeCurrencyAdmin,
+    dismissCurrencyAdminDone,
+    removeCurrency,
+    changeMainCurrency,
     reviewRemoveMember,
     cancelRemoveMember,
     removeMember,

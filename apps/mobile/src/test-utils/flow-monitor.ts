@@ -13,6 +13,7 @@ import {
   headerSettingsTransitions,
   groupEditTransitions,
   profileTransitions,
+  currencyAdminTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -27,6 +28,7 @@ const tables = {
   notificationOpening: notificationOpeningTransitions,
   groupEdit: groupEditTransitions,
   profile: profileTransitions,
+  currencyAdmin: currencyAdminTransitions,
 };
 const monitored = new Set<ReturnType<typeof monitorFlows>>();
 
@@ -38,7 +40,8 @@ export function monitorFlows(controller: MobileController) {
     leaves = 0,
     roleChanges = 0,
     removals = 0,
-    stepDowns = 0;
+    stepDowns = 0,
+    currencyWrites = 0;
   const violations: string[] = [];
   for (const command of [
     'saveExpense',
@@ -97,6 +100,17 @@ export function monitorFlows(controller: MobileController) {
       saves--;
     }
   };
+  for (const command of ['removeCurrency', 'changeMainCurrency'] as const) {
+    const original = controller[command];
+    controller[command] = async () => {
+      currencyWrites++;
+      try {
+        return await original();
+      } finally {
+        currencyWrites--;
+      }
+    };
+  }
   const saveHeader = controller.saveHeader;
   controller.saveHeader = async () => {
     saves++;
@@ -129,6 +143,7 @@ export function monitorFlows(controller: MobileController) {
       'notificationOpening',
       'groupEdit',
       'profile',
+      'currencyAdmin',
     ] as const) {
       const from = previous[flow].status,
         to = next[flow].status;
@@ -143,6 +158,8 @@ export function monitorFlows(controller: MobileController) {
       if (to === 'removing' && !removals)
         violations.push('memberRemoval: removing without removeMember');
       if (to === 'stepping' && !stepDowns) violations.push('stepDown: stepping without stepDown');
+      if (flow === 'currencyAdmin' && to === 'sending' && !currencyWrites)
+        violations.push('currencyAdmin: sending without removeCurrency or changeMainCurrency');
     }
     const headerFrom = previous.headerSettings?.status,
       headerTo = next.headerSettings?.status;

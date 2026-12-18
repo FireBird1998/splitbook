@@ -9,7 +9,6 @@ import { RecordPaymentSheet } from './ui/record-payment-sheet';
 import { CompactButton } from './ui/compact';
 import { GroupMembers } from './ui/group-members';
 import { Snackbar } from './ui/compact/feedback';
-import { GroupCurrencies } from './ui/group-currencies';
 import { TagManager } from './ui/tag-manager';
 
 const runtime = vi.hoisted(() => ({
@@ -336,14 +335,34 @@ it('shows the held notice inside the Group form currency chooser', async () => {
   expect(c.getSnapshot().screen).toBe('create');
 });
 
+/**
+ * Members, while a Tags read is held so a task stays protected, as the sharing check below does:
+ * its web link (Open on the web after a refused removal) launches a native alert. The Currencies'
+ * web link did this before #1309 took it away.
+ */
+async function protectedMembers(
+  server: Awaited<ReturnType<typeof setup>>['server'],
+  c: Awaited<ReturnType<typeof setup>>['controller'],
+  groupId: string,
+) {
+  const reading = server.hold('GET', `/api/groups/${groupId}/tag-actions`);
+  await act(async () => c.openTags(groupId));
+  await act(async () => reading.arrived);
+  act(() => {
+    c.closeTags();
+    c.openMembers();
+  });
+  return reading;
+}
+
 it('waits to start the held notice until a native alert closes', async () => {
-  const { controller: c, groupId, text } = await setup();
-  await act(async () => c.openCurrencies(groupId));
+  const { server, controller: c, groupId, text } = await setup();
+  const reading = await protectedMembers(server, c, groupId);
   const alert = vi.spyOn(Alert, 'alert');
   const browser = vi.spyOn(Linking, 'openURL').mockRejectedValue(new Error('No browser'));
   vi.useFakeTimers();
   try {
-    await act(async () => screen!.root.findByType(GroupCurrencies).props.onOpenWeb());
+    await act(async () => screen!.root.findByType(GroupMembers).props.removal.onOpenWeb());
     expect(alert).toHaveBeenCalled();
     await act(async () => c.openWidget('home'));
     const owner = c.getSnapshot().heldNotification;
@@ -365,6 +384,7 @@ it('waits to start the held notice until a native alert closes', async () => {
     });
     expect(text()).not.toContain('Widget held until you finish');
   } finally {
+    await act(async () => reading.release());
     browser.mockRestore();
     alert.mockRestore();
   }
@@ -550,12 +570,12 @@ it('leaves Create reachable through the floating notice and its margins', async 
 });
 
 it('retires a native alert cover when its launching screen unmounts without a dismissal callback', async () => {
-  const { controller: c, groupId, text } = await setup();
-  await act(async () => c.openCurrencies(groupId));
+  const { server, controller: c, groupId, text } = await setup();
+  const reading = await protectedMembers(server, c, groupId);
   const browser = vi.spyOn(Linking, 'openURL').mockRejectedValue(new Error('No browser'));
   const alert = vi.spyOn(Alert, 'alert');
   try {
-    await act(async () => screen!.root.findByType(GroupCurrencies).props.onOpenWeb());
+    await act(async () => screen!.root.findByType(GroupMembers).props.removal.onOpenWeb());
     expect(alert).toHaveBeenCalled();
     await act(async () => c.openWidget('home'));
     expect(c.getSnapshot().heldNotificationNotice).not.toBeNull();
@@ -571,6 +591,7 @@ it('retires a native alert cover when its launching screen unmounts without a di
     await act(async () => c.openWidget('home'));
     expect(text()).toContain('Widget held until you finish');
   } finally {
+    await act(async () => reading.release());
     browser.mockRestore();
     alert.mockRestore();
   }

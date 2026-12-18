@@ -2591,7 +2591,7 @@ describe('A Group says what is true, without jumps (#219)', () => {
 
   // #725: Balances one currency at a time, through the real App and controller.
   // #722: the Group's Currencies, from its options, through the real App and controller.
-  it('lists the Group’s currencies from its options, and sends removing one to the web (#722)', async () => {
+  it('lists the Group’s currencies from its options, with Remove for an admin and no web banner (#722, #1309)', async () => {
     const phone = device();
     phone.network.currencies = true;
     await signedIn(phone);
@@ -2604,8 +2604,9 @@ describe('A Group says what is true, without jumps (#219)', () => {
     const shown = app.text();
     expect(shown).toContain('INRIndian RupeeLocked: money is already recorded in INR');
     expect(shown).toContain('EUREuroNothing uses it\u00a0· added by Sam Chen');
-    expect(shown).toContain('Removing a currency is on the web for now.');
-    expect(app.button('Open on the web')).not.toBeNull();
+    expect(shown).not.toContain('Removing a currency is on the web for now.');
+    expect(app.button('Open on the web')).toBeNull();
+    expect(app.button('Remove Euro')).not.toBeNull();
     expect(app.button('Add a currency')).not.toBeNull();
   });
 

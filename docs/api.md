@@ -856,6 +856,14 @@ afterwards; saving it as an Expense is refused while its currency is unlisted. A
 Expense or a Settlement still uses it (an older Group's currency). Otherwise restoring it is 422
 `CURRENCY_MISMATCH`, "Add GBP to the Group’s currencies to restore it." Activity records the removal like an addition.
 
+Android's Currencies (#1309) call this for an admin's Remove, then read the Group
+again. Its 403 for an admin who lost only the role is the same as for someone
+outside the Group, so Android keeps the Group until that read decides. Android
+changes the Main currency with `PATCH /api/groups/[id]` and `defaultCurrency`
+alone, offering only currencies that aren't already extra ones; a new main
+currency that is one meanwhile is refused with 422 `INVALID_GROUP_CURRENCIES`,
+and the old main currency leaves the Group's currencies.
+
 ### PUT /api/groups/[id]/assistant-rule
 
 Sets whether members' Connected assistants may reach the Group (#621).

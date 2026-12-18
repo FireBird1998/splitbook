@@ -1,3 +1,4 @@
+import type { CurrencyAdminState } from './currency-admin';
 import type { ExpenseEditor } from './expense-draft';
 import type { GroupEditState } from './group-edit';
 import type { SettlementState } from './settlement';
@@ -134,6 +135,23 @@ export const groupEditTransitions = {
   refused: ['closed'],
   error: ['closed', 'editing', 'discard', 'saving', 'refused'],
 } as const satisfies Transitions<GroupEditState['status']>;
+
+/**
+ * An admin's currency change (#1309): Remove asks first ('confirm'); Change opens the currency
+ * sheet ('choosing'), whose choice is confirmed by name before anything is sent. Each is sent
+ * once ('sending'), never again on its own. A refusal that leaves nothing to send, such as a
+ * currency in use or the admin role lost, only closes; a failure ('error') keeps the choice to
+ * send again, or to choose again. A read meanwhile showing the admin a member, or the Main
+ * currency locked, refuses. Leaving the Currencies closes it.
+ */
+export const currencyAdminTransitions = {
+  closed: ['confirm', 'choosing'],
+  confirm: ['closed', 'choosing', 'sending', 'refused'],
+  choosing: ['closed', 'confirm', 'refused'],
+  sending: ['closed', 'refused', 'error'],
+  refused: ['closed'],
+  error: ['closed', 'choosing', 'sending', 'refused'],
+} as const satisfies Transitions<CurrencyAdminState['status']>;
 
 /** Notification preferences are confirmed only by authenticated backend replies. */
 export const notificationTransitions = {
