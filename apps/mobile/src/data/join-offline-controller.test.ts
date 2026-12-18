@@ -350,6 +350,8 @@ describe('After a Join, Home says what is true (#332)', () => {
     expect(f.sent.slice(sent)).toEqual([
       `POST /api/join/${code} 201`,
       'GET /api/groups 200',
+      // Home shows, online, with its Groups from the server: its invitations are read (#1308).
+      'GET /api/invitations 200',
       `GET /api/groups/${maple} 200`,
       `GET /api/groups/${maple}/expenses 200`,
       `GET /api/groups/${maple}/balances 200`,
