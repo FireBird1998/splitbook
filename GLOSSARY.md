@@ -30,6 +30,10 @@ _Avoid_: label, expense group
 A Tag unavailable for new Expense assignments whose identity and historical associations are retained; restoring it makes the same Tag available again.
 _Avoid_: deleted Tag, removed Tag
 
+**Archived Group**:
+A Group an admin has archived. It leaves every member's Groups list and Home, keeps its Ledger records, and takes no more changes; nothing brings it back in the apps. On Android it goes as a Group the member lost access to.
+_Avoid_: deleted Group, closed Group
+
 **Month**:
 One calendar month, in a Group of any Theme. It is a read-only way of looking at that month's Expenses, never a line drawn in the ledger: it answers "what did August cost us", never "what is owed". It holds the Expenses dated in it, the same for every member wherever they are, because an Expense's date is a calendar day (#437); which Month is the current one follows the member's own today. When a Month is compared with the months before it, it is never part of its own average.
 _Avoid_: cycle, period, billing month

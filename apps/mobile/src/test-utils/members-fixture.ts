@@ -19,6 +19,7 @@ const alex = person(alexId, 'Alex Rivera', 'alex'),
   sam = person(samId, 'Sam Chen', 'sam'),
   priya = person(priyaId, 'Priya Shah', 'priya');
 export type Role = 'admin' | 'member';
+type WireGroups = ReturnType<typeof fakeSplitbook>['world']['groupsByAccount'][string];
 
 /** The Group's own details a fixture may start from, such as a Trip with its dates (#1305). */
 export interface GroupDetails {
@@ -53,8 +54,25 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
   backend.world.people.sam = sam;
   backend.world.people.priya = priya;
   backend.world.groups = [group];
-  backend.world.groupsByAccount[alexId] = [group];
-  backend.world.home = { buckets: [], groups: [{ groupId, balances: [] }] };
+  // An archived Group leaves every member's list and Home figures; its own read says archived.
+  // A test may still set either outright.
+  // The list is one array, so a Group the server adds to it (a joined invitation) stays listed.
+  let listed: WireGroups = [group],
+    listedOutright = false,
+    home: unknown = null;
+  Object.defineProperty(backend.world.groupsByAccount, alexId, {
+    get: () => (listedOutright || !archived() ? listed : listed.filter((entry) => entry !== group)),
+    set: (value: WireGroups) => {
+      listed = value;
+      listedOutright = true;
+    },
+  });
+  Object.defineProperty(backend.world, 'home', {
+    get: () => home ?? { buckets: [], groups: archived() ? [] : [{ groupId, balances: [] }] },
+    set: (value: unknown) => {
+      home = value;
+    },
+  });
   backend.world.expenses[groupId] = {
     expenses: [],
     pagination: { page: 1, limit: 20, total: 0, totalPages: 0 },
@@ -69,10 +87,17 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
   const removeMember = (userId: string) => {
     group.members = group.members.filter(({ user }) => user._id !== userId);
   };
+  /** Archive Group as the server makes it (#1311): admins only; nothing brings it back. */
+  const archived = () => (group as { isArchived?: boolean }).isArchived === true;
+  const archiveGroup = () => {
+    (group as { isArchived?: boolean }).isArchived = true;
+  };
   const memberRoute = new RegExp(`^/api/groups/${groupId}/members/([a-f\\d]{24})$`);
   let roleAnswer: ((userId: string, role: Role) => Response | undefined) | null = null,
     removalAnswer: ((userId: string) => Response | undefined) | null = null,
-    groupAnswer: ((body: Record<string, unknown>) => Response | undefined) | null = null;
+    groupAnswer: ((body: Record<string, unknown>) => Response | undefined) | null = null,
+    archiveAnswer: (() => Response | undefined) | null = null;
+  let archiveRequests = 0;
   const roleBodies: unknown[] = [],
     groupBodies: Record<string, unknown>[] = [];
   /** The server's Group settings write (#1305): admins only, the fields sent, the Group back. */
@@ -94,6 +119,16 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
       return Response.json({ error: 'Forbidden', code: 'FORBIDDEN', status: 403 }, { status: 403 });
     updateGroup(body);
     return Response.json({ data: group, status: 200 });
+  });
+  backend.reply('DELETE', `/api/groups/${groupId}`, () => {
+    archiveRequests++;
+    const special = archiveAnswer?.();
+    if (special) return special;
+    const self = group.members.find(({ user }) => user._id === alexId);
+    if (self?.role !== 'admin')
+      return Response.json({ error: 'Forbidden', code: 'FORBIDDEN', status: 403 }, { status: 403 });
+    archiveGroup();
+    return Response.json({ data: { message: 'Group archived' }, status: 200 });
   });
   backend.reply('PATCH', '*', ({ url, body }) => {
     const match = memberRoute.exec(url.pathname);
@@ -145,6 +180,14 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
     answerGroup: (respond: (body: Record<string, unknown>) => Response | undefined) => {
       groupAnswer = respond;
     },
+    /** Another admin archives the Group on the server (#1311). */
+    archiveGroup,
+    /** Archive Group requests the server got. */
+    archiveRequests: () => archiveRequests,
+    /** How the server answers the next archive requests; undefined lets it archive. */
+    answerArchive: (respond: () => Response | undefined) => {
+      archiveAnswer = respond;
+    },
     /** How the server answers the next removals; undefined lets it remove them. */
     answerRemoval: (respond: (userId: string) => Response | undefined) => {
       removalAnswer = respond;
@@ -157,6 +200,9 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
       return fresh;
     },
     cache: phone.stores.savedQueries.records,
+    /** This phone's Expense drafts and unconfirmed payments, by account and Group. */
+    drafts: phone.stores.expenseDrafts.records,
+    payments: phone.stores.settlementAttempts.records,
   };
 }
 export type MembersFixture = ReturnType<typeof membersFixture>;

@@ -1285,13 +1285,61 @@ async function verify() {
       priya.controller.dispose();
     }
     alex.controller.closeMembers();
+    // #1311: Sam, a member, is offered no Archive Group, and the server refuses him one; Alex, an
+    // admin, archives the Household (created by this run) from Members in the app, once.
+    const listedForAlex = async () =>
+      groupList
+        .parse(await (await alex.authorized('/api/groups')).json())
+        .data.some((group) => group._id === household._id);
+    const archiveCalls = (actor: typeof alex) =>
+      actor.sent.filter((call) => call === `DELETE /api/groups/${household._id}`).length;
+    await sam.controller.openGroup(household._id);
+    sam.controller.openMembers();
+    const samArchivesBefore = archiveCalls(sam);
+    await sam.controller.reviewArchiveGroup();
+    await sam.controller.archiveGroup();
+    observe(
+      sam.controller.getSnapshot().groupArchive.status === 'closed' &&
+        archiveCalls(sam) === samArchivesBefore,
+      'A member who is not an admin was offered Archive Group.',
+      { status: sam.controller.getSnapshot().groupArchive.status },
+    );
+    const samRefused = await sam.authorized(`/api/groups/${household._id}`, 'DELETE');
+    observe(
+      samRefused.status === 403 && (await listedForAlex()),
+      'The server let a member who is not an admin archive the Group.',
+      { status: samRefused.status },
+    );
+    await sam.controller.back();
+    await alex.controller.openGroup(household._id);
+    alex.controller.openMembers();
+    await alex.controller.reviewArchiveGroup();
+    observe(
+      alex.controller.getSnapshot().groupArchive.status === 'confirm',
+      'Archive Group did not ask an admin first.',
+      { status: alex.controller.getSnapshot().groupArchive.status },
+    );
+    const alexArchivesBefore = archiveCalls(alex);
+    await alex.controller.archiveGroup();
+    const afterArchive = alex.controller.getSnapshot();
+    observe(
+      archiveCalls(alex) === alexArchivesBefore + 1 &&
+        afterArchive.screen === 'groups' &&
+        afterArchive.homeSnackbar?.message === `${householdName} was archived` &&
+        !afterArchive.groups.data.some((group) => group.id === household._id) &&
+        !(await listedForAlex()),
+      'Archive Group did not reach the server once, or the Group stayed listed.',
+      {
+        archives: archiveCalls(alex) - alexArchivesBefore,
+        screen: afterArchive.screen,
+        status: afterArchive.groupArchive.status,
+        message: afterArchive.groupArchive.message,
+      },
+    );
+    checks.push('Archive Group is admin only, sent once from Members, and leaves the Groups list');
 
     // #578 (from #184): once Alex archives the Household, Sam's Expense is refused over HTTP and
     // the app treats the Group as one it lost: it says so and leaves Home.
-    const archived = await alex.authorized(`/api/groups/${household._id}`, 'DELETE');
-    observe(archived.status === 200, 'Alex could not archive the Household.', {
-      status: archived.status,
-    });
     const refused = await sam.authorized(`/api/groups/${household._id}/expenses`, 'POST', {
       description: 'After the archive',
       amount: 10,

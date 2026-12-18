@@ -657,6 +657,8 @@ export interface MobileSnapshot {
   invite: import('./invite').InviteState;
   /** Home's pending invitations, answered with Join or Decline (#1308), and their Snackbar. */
   homeInvitations: import('./home-invitations').HomeInvitationsState;
+  /** Archive Group, a confirm over Members and Group details (#1311). */
+  groupArchive: import('./group-archive').GroupArchiveState;
   settlement: SettlementState;
   /** The current Group's unconfirmed payment, kept for an explicit retry from Balances. */
   pendingPayment: PendingPayment | null;
