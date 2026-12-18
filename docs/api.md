@@ -1273,6 +1273,22 @@ variable is unset the URL begins with `undefined/`.
 An invitation whose email does not match the caller returns **404** (not 403),
 deliberately, to resist enumeration.
 
+`accept` answers `{ "message": "Invitation accepted" }` and adds the caller as a
+member, unless they already are one; an invitation that is no longer pending is
+refused with **400** `INVITATION_NOT_PENDING` ("Invitation is no longer
+pending"), and one past its expiry with **410** `INVITATION_EXPIRED`
+("Invitation has expired"). `decline` checks neither: it answers
+`{ "message": "Invitation declined" }` and marks the invitation declined
+whatever its state. `GET /api/invitations` lists the caller's pending,
+unexpired invitations, newest first, with `group` populated as
+`{ _id, name, category, members }` and `invitedBy` as `{ _id, name, email,
+image }`.
+
+Android's Home (#1308) reads `GET /api/invitations` online only while Home
+shows, and keeps no saved copy. Join and Decline send one answer, once; a lost
+reply is settled by reading the invitations (and, for a join, the Groups) again,
+never by sending again.
+
 ### GET /api/join/[code] 🔓
 
 **Public by design** — the join page renders its sign-in call to action from

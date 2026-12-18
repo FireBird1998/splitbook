@@ -129,7 +129,8 @@ export interface Invitation {
   email: string;
   status: 'pending' | 'accepted' | 'declined' | 'expired';
   expiresAt: Date;
-  group: { id: string; name: string } | null;
+  /** Its Group; `category` is the Group's Theme when the server sends it, as Home's read does. */
+  group: { id: string; name: string; category: string | null } | null;
   invitedBy: { name: string; email: string | null; image: string | null } | null;
 }
 
@@ -139,7 +140,13 @@ const invitationSchema = z
     invitedEmail: z.string().min(1),
     status: z.enum(['pending', 'accepted', 'declined', 'expired']),
     expiresAt: timestamp,
-    group: z.union([z.object({ _id: objectId, name: z.string() }), objectId, z.null()]).optional(),
+    group: z
+      .union([
+        z.object({ _id: objectId, name: z.string(), category: z.string().nullable().optional() }),
+        objectId,
+        z.null(),
+      ])
+      .optional(),
     invitedBy: z
       .union([
         z.object({
@@ -160,7 +167,7 @@ const invitationSchema = z
       expiresAt: value.expiresAt,
       group:
         value.group && typeof value.group === 'object'
-          ? { id: value.group._id, name: value.group.name }
+          ? { id: value.group._id, name: value.group.name, category: value.group.category ?? null }
           : null,
       invitedBy:
         value.invitedBy && typeof value.invitedBy === 'object'

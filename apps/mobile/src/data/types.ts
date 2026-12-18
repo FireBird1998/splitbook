@@ -655,6 +655,8 @@ export interface MobileSnapshot {
   groupEdit: import('./group-edit').GroupEditState;
   /** The Invite sheet over a Group or its Members page (#1307), and its Snackbar. */
   invite: import('./invite').InviteState;
+  /** Home's pending invitations, answered with Join or Decline (#1308), and their Snackbar. */
+  homeInvitations: import('./home-invitations').HomeInvitationsState;
   settlement: SettlementState;
   /** The current Group's unconfirmed payment, kept for an explicit retry from Balances. */
   pendingPayment: PendingPayment | null;

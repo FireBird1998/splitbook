@@ -110,6 +110,7 @@ import {
 } from './src/ui/home';
 import { refreshFeedback } from './src/ui/refresh-feedback';
 import { GroupSnackbar, HomeSnackbar } from './src/ui/group-snackbar';
+import { HomeInvitations, InvitationSnackbar } from './src/ui/home-invitations';
 import { visibleFieldErrors } from './src/data/field-feedback';
 import { groupFields } from './src/data/group-draft';
 import { GroupShell } from './src/ui/group-shell';
@@ -913,6 +914,7 @@ const HomeScreen = memo(function HomeScreen() {
         drafts: snapshot.drafts,
         offline: snapshot.offline,
         homeSnackbar: snapshot.homeSnackbar,
+        homeInvitations: snapshot.homeInvitations,
         pull: feedback.pull,
         quiet: feedback.quiet,
         checking: feedback.checking,
@@ -974,6 +976,14 @@ const HomeScreen = memo(function HomeScreen() {
     [],
   );
   const openGroup = useCallback((groupId: string) => void controller.openGroup(groupId), []);
+  const joinInvitation = useCallback(
+    (id: string) => void controller.answerInvitation(id, 'accept'),
+    [],
+  );
+  const declineInvitation = useCallback(
+    (id: string) => void controller.answerInvitation(id, 'decline'),
+    [],
+  );
   return (
     <>
       <HomeTopBar
@@ -1054,6 +1064,15 @@ const HomeScreen = memo(function HomeScreen() {
         {process.env.EXPO_PUBLIC_PERSISTENT_DRAFTS_ENABLED !== 'true' && (
           <ContinueDrafts drafts={state.drafts} disabled={checking} onOpen={openDraft} />
         )}
+        {/* Invitations to Join or Decline, above the Groups, only while there are any (#1308). */}
+        {state.homeInvitations.rows.length || state.homeInvitations.notice ? (
+          <HomeInvitations
+            state={state.homeInvitations}
+            offline={state.offline.active}
+            onJoin={joinInvitation}
+            onDecline={declineInvitation}
+          />
+        ) : null}
         <HomeGroups
           groups={state.groups}
           byGroup={state.home.byGroup}
@@ -1075,6 +1094,13 @@ const HomeScreen = memo(function HomeScreen() {
       )}
       {state.homeSnackbar ? (
         <HomeSnackbar notice={state.homeSnackbar} onDismiss={controller.dismissSnackbar} />
+      ) : null}
+      {state.homeInvitations.done ? (
+        <InvitationSnackbar
+          done={state.homeInvitations.done}
+          onOpen={() => void controller.openJoinedGroup()}
+          onDismiss={controller.dismissInvitationDone}
+        />
       ) : null}
       {confirmation}
     </>

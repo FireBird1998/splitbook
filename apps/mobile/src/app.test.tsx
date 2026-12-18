@@ -1345,6 +1345,78 @@ describe('App Trip strip', () => {
   });
 });
 
+describe('App invitations on Home (#1308)', () => {
+  const goaId = 'a00000000000000000000020',
+    invitationId = 'd00000000000000000000009';
+  const goa = { ...group, _id: goaId, name: 'Goa trip', category: 'trip' };
+  /** Sam's pending invitation to Goa trip, from Alex; Join adds Sam to it on the server. */
+  const invited = (world: () => { groups: unknown[] }) => {
+    let pending = true;
+    const handler: Handler = (path, init) => {
+      if (path === '/api/invitations')
+        return json({
+          status: 200,
+          data: pending
+            ? [
+                {
+                  _id: invitationId,
+                  group: { _id: goaId, name: 'Goa trip', category: 'trip' },
+                  invitedBy: { _id: alex._id, name: 'Alex Rivera', email: 'a@x.test' },
+                  invitedEmail: user.email,
+                  status: 'pending',
+                  token: 'secret',
+                  expiresAt: '2030-01-01T00:00:00.000Z',
+                },
+              ]
+            : [],
+        });
+      if (path === `/api/invitations/${invitationId}` && init.method === 'POST') {
+        pending = false;
+        if ((JSON.parse(String(init.body)) as { action: string }).action === 'accept')
+          world().groups.push(goa);
+        return json({ status: 200, data: { message: 'Invitation accepted' } });
+      }
+      return undefined;
+    };
+    return handler;
+  };
+
+  it('shows the card above the Groups; Join lists the Group and its Snackbar opens it', async () => {
+    // The world is read only when Join is answered, after the App has rendered.
+    const app: Awaited<ReturnType<typeof renderApp>> = await renderApp(invited(() => app.world));
+    await settle(Promise.resolve(app.controller.refresh('pull')));
+    const text = app.text();
+    expect(text).toMatch(/Invitations\s·\s1/);
+    expect(text).toMatch(/Alex Rivera invited you\s·\sTrip/);
+    expect(text.indexOf('Goa trip')).toBeLessThan(text.indexOf('Maple House'));
+    const writes = app.writes.length;
+    await app.press('Join Goa trip');
+    expect(app.writes.slice(writes)).toEqual([`POST /api/invitations/${invitationId}`]);
+    expect(app.text()).toContain('You joined Goa trip');
+    expect(app.text()).not.toMatch(/Invitations\s·/);
+    expect(app.controller.getSnapshot().groups.data.map(({ name }) => name)).toContain('Goa trip');
+    // The Snackbar's own Open, not a Group row's "Open …".
+    const open = app
+      .root()
+      .find(
+        (node) =>
+          (node.type as unknown) === 'Pressable' && node.props.accessibilityLabel === 'Open',
+      );
+    await settle(Promise.resolve(open.props.onPress()));
+    expect(app.controller.getSnapshot()).toMatchObject({ screen: 'group', detail: { id: goaId } });
+  });
+
+  it('Decline removes the card with a Snackbar and no Undo', async () => {
+    // The world is read only when Join is answered, after the App has rendered.
+    const app: Awaited<ReturnType<typeof renderApp>> = await renderApp(invited(() => app.world));
+    await settle(Promise.resolve(app.controller.refresh('pull')));
+    await app.press('Decline the invitation to Goa trip');
+    expect(app.text()).toContain('Invitation declined');
+    expect(app.text()).not.toContain('Goa trip');
+    expect(app.text()).not.toContain('Undo');
+  });
+});
+
 describe('App Members and Group details', () => {
   const openMembers = async (app: Awaited<ReturnType<typeof renderApp>>) => {
     await app.press('Group options');

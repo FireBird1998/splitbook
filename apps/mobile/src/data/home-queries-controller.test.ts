@@ -156,6 +156,8 @@ function fixture() {
       return undefined;
     if (path === '/api/user/to-review')
       return json({ status: 200, data: { total: 0, groups: [] } });
+    // Home's invitations (#1308): none pending.
+    if (path === '/api/invitations') return json({ status: 200, data: [] });
     if (path === listPath && method === 'POST') {
       if (server.refuseCreate) return json({}, server.refuseCreate);
       // Alex creates Zed Club, as its admin; the list holds it from now on.
@@ -570,6 +572,8 @@ describe('the Groups list and Home on the persister (#217, M3-1)', () => {
     await settle();
     expect(f.calls.slice(sent).map(({ method, path }) => `${method} ${path}`)).toEqual([
       `GET ${listPath}`,
+      // Home's invitations (#1308), online only, beside its own reads.
+      'GET /api/invitations',
       `GET ${homePath}`,
     ]);
 
@@ -617,6 +621,8 @@ describe('the Groups list and Home on the persister (#217, M3-1)', () => {
     await controller.refresh('foreground');
     expect(f.calls.slice(sent).map(({ method, path }) => `${method} ${path}`)).toEqual([
       `GET ${listPath}`,
+      // Home's invitations (#1308), online only, beside its own reads.
+      'GET /api/invitations',
       `GET ${homePath}`,
     ]);
     expect(controller.getSnapshot()).toMatchObject({
@@ -643,6 +649,8 @@ describe('the Groups list and Home on the persister (#217, M3-1)', () => {
       'GET /api/auth/get-session',
       `GET ${listPath}`,
       `GET ${homePath}`,
+      // Home's invitations (#1308), online only, beside its own reads.
+      'GET /api/invitations',
     ]);
   });
 
@@ -661,6 +669,8 @@ describe('the Groups list and Home on the persister (#217, M3-1)', () => {
     expect(f.calls.slice(sent).map(({ method, path }) => `${method} ${path}`)).toEqual([
       `GET ${listPath}`,
       `GET ${homePath}`,
+      // Home's invitations (#1308), online only, beside its own reads.
+      'GET /api/invitations',
     ]);
   });
 
@@ -1983,11 +1993,21 @@ describe('Home reads its Groups and its figures together (#333)', () => {
     const pulling = controller.refresh('pull');
     await list.reached;
     await settle();
-    expect(sentSince(f, sent)).toEqual([`GET ${listPath}`, `GET ${homePath}`]);
+    expect(sentSince(f, sent)).toEqual([
+      `GET ${listPath}`,
+      `GET ${homePath}`,
+      // Home's invitations (#1308), read on a pull beside its own reads.
+      'GET /api/invitations',
+    ]);
     list.release();
     figures.release();
     await pulling;
-    expect(sentSince(f, sent)).toEqual([`GET ${listPath}`, `GET ${homePath}`]);
+    expect(sentSince(f, sent)).toEqual([
+      `GET ${listPath}`,
+      `GET ${homePath}`,
+      // Home's invitations (#1308), read on a pull beside its own reads.
+      'GET /api/invitations',
+    ]);
     expect(controller.getSnapshot()).toMatchObject({
       groups: { status: 'ready' },
       home: { status: 'ready', refreshedAt: start + 31_000 },

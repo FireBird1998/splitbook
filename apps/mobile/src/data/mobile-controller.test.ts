@@ -1590,6 +1590,8 @@ describe('native session and Group boundary', () => {
       '/api/auth/get-session',
       '/api/groups',
       '/api/user/balances',
+      // Home's invitations (#1308), once the server has listed the Groups.
+      '/api/invitations',
     ]);
     const request = fetch.mock.calls[2][1];
     expect(new Headers(request.headers).get('Cookie')).toBe(alexCookie);
@@ -1979,7 +1981,8 @@ describe('native session and Group boundary', () => {
     response.resolve(json({ user: alex }, 200, alexCookie));
     await login;
     expect(controller.getSnapshot().auth.status).toBe('authenticated');
-    expect(fetch).toHaveBeenCalledTimes(4);
+    // Sign-in, the session, Home's Groups and figures, and its invitations (#1308).
+    expect(fetch).toHaveBeenCalledTimes(5);
   });
 
   it('keeps persona retry available after the server denies development sign-in', async () => {

@@ -15,6 +15,7 @@ import {
   profileTransitions,
   currencyAdminTransitions,
   inviteTransitions,
+  homeInvitationTransitions,
 } from '../data/flow-transitions';
 
 const tables = {
@@ -31,6 +32,7 @@ const tables = {
   profile: profileTransitions,
   currencyAdmin: currencyAdminTransitions,
   invite: inviteTransitions,
+  homeInvitations: homeInvitationTransitions,
 };
 const monitored = new Set<ReturnType<typeof monitorFlows>>();
 
@@ -45,7 +47,8 @@ export function monitorFlows(controller: MobileController) {
     stepDowns = 0,
     currencyWrites = 0,
     invitations = 0,
-    renewals = 0;
+    renewals = 0,
+    answers = 0;
   const violations: string[] = [];
   for (const command of [
     'saveExpense',
@@ -133,6 +136,15 @@ export function monitorFlows(controller: MobileController) {
       renewals--;
     }
   };
+  const answerInvitation = controller.answerInvitation;
+  controller.answerInvitation = async (...args) => {
+    answers++;
+    try {
+      return await answerInvitation(...args);
+    } finally {
+      answers--;
+    }
+  };
   const saveHeader = controller.saveHeader;
   controller.saveHeader = async () => {
     saves++;
@@ -167,6 +179,7 @@ export function monitorFlows(controller: MobileController) {
       'profile',
       'currencyAdmin',
       'invite',
+      'homeInvitations',
     ] as const) {
       const from = previous[flow].status,
         to = next[flow].status;
@@ -187,6 +200,8 @@ export function monitorFlows(controller: MobileController) {
         violations.push('invite: sending without sendInvitation');
       if (flow === 'invite' && to === 'renewing' && !renewals)
         violations.push('invite: renewing without makeNewInviteLink');
+      if (flow === 'homeInvitations' && to !== 'idle' && !answers)
+        violations.push(`homeInvitations: ${to} without answerInvitation`);
     }
     const headerFrom = previous.headerSettings?.status,
       headerTo = next.headerSettings?.status;
