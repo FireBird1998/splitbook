@@ -1157,7 +1157,9 @@ show what changed:
 
 Archiving hides a Tag from new Expenses but keeps it on saved ones and keeps its
 name taken; restoring brings back the same Tag. Deleting is only for a Tag
-nothing uses, and frees its name.
+nothing uses, and frees its name. Android's Tag options (#1310) send the
+`delete` intent through `POST /tag-actions` once, after a confirm, and show
+`TAG_IN_USE` in the server's words with Archive offered instead.
 
 **Names and identity.** An Expense or recurring template refers to its Tag by
 `tagId`, and a rename keeps the Tag's identity (#402). Expense reads, the
