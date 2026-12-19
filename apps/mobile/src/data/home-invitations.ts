@@ -266,8 +266,9 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
    * at a time. Join reads the Groups again so the Group appears from the server, and offers to
    * open it; Decline leaves a Snackbar with no Undo. Expired, already answered or gone removes the
    * row with the server's sentence, except a Join refused as no longer pending whose Group the
-   * Groups list then holds: that is this join's own, its reply lost and the request resent. A failure leaves the row to try again; a lost reply is settled
-   * by reading the invitations again, never by sending again.
+   * Groups list then holds: that is this join's own, its reply lost and the request resent. A
+   * failure leaves the row to try again; a lost reply is settled by reading the invitations
+   * again, never by sending again.
    */
   const answer = async (invitationId: string, action: 'accept' | 'decline') => {
     const snapshot = options.snapshot(),
