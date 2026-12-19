@@ -1297,7 +1297,9 @@ image }`.
 Android's Home (#1308) reads `GET /api/invitations` online only while Home
 shows, and keeps no saved copy. Join and Decline send one answer, once; a lost
 reply is settled by reading the invitations (and, for a join, the Groups) again,
-never by sending again.
+never by sending again. Android's HTTP layer can resend an accept whose reply was
+lost; the server answers that resend with `INVITATION_NOT_PENDING`, so the app
+reads the Groups and counts a Join whose Group they hold as joined (#1323).
 
 ### GET /api/join/[code] 🔓
 

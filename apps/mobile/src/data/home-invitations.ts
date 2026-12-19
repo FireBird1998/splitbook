@@ -265,7 +265,8 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
    * Join or Decline (#1308): sent once, online and only on the member's tap, for one invitation
    * at a time. Join reads the Groups again so the Group appears from the server, and offers to
    * open it; Decline leaves a Snackbar with no Undo. Expired, already answered or gone removes the
-   * row with the server's sentence. A failure leaves the row to try again; a lost reply is settled
+   * row with the server's sentence, except a Join refused as no longer pending whose Group the
+   * Groups list then holds: that is this join's own, its reply lost and the request resent. A failure leaves the row to try again; a lost reply is settled
    * by reading the invitations again, never by sending again.
    */
   const answer = async (invitationId: string, action: 'accept' | 'decline') => {
@@ -321,6 +322,19 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
       return await settled(joining ? 'joined' : 'declined');
     } catch (error) {
       if (error instanceof Superseded || !still()) return;
+      // OkHttp sends a write again when a pooled connection loses its reply (#1323): a join the
+      // server made is then refused as no longer pending. Read the Groups: if they hold the Group,
+      // this member is in it, so it joined as if the reply had come; otherwise it is the refusal.
+      if (
+        joining &&
+        error instanceof RequestError &&
+        error.code === 'INVITATION_NOT_PENDING' &&
+        (await options.joined(group.id, owner))
+      ) {
+        if (still()) await settled('joined', true);
+        return;
+      }
+      if (!still()) return;
       if (answeredElsewhere(error)) {
         answered.add(invitationId);
         leave({ invitationId: null, message: refusalSentence(error) }, without(state().rows));

@@ -68,9 +68,13 @@ export const inviteWords = {
   invalidEmail: 'Enter a valid email address.',
   sent: (email: string) => `Invitation sent to ${email}`,
   newLinkReady: 'New invite link ready',
-  /** The sent invitation's reply was lost: it may be there, and Send again would say so. */
+  /**
+   * The sent invitation's reply was lost: it may be there, and Send again would say so. Android's
+   * HTTP layer may itself have resent it (#1323), so this never says nothing was sent again; the
+   * server keeps one pending invitation per address, so a resend or Send again adds none.
+   */
   sendLost: (product: string) =>
-    `The connection dropped before ${product} answered, so the invitation may have been sent. Nothing was sent again.`,
+    `The connection dropped before ${product} answered, so the invitation may have been sent. Sending again won’t invite them twice.`,
   sendFailed: (reason: string) => `The invitation wasn’t sent. ${reason}`,
   /** The link read after a lost reply is still the old one. */
   renewNotMade: 'The connection dropped, so no new link was made. Nothing was sent again.',

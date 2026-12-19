@@ -255,6 +255,33 @@ describe('Invite by email', () => {
     expect(server.pending).toEqual(['priya@example.com']);
   });
 
+  it('with every reply lost, never says nothing was sent again (#1323)', async () => {
+    const { f, server } = await onEmail();
+    f.controller.changeInviteEmail('priya@example.com');
+    f.backend.reply(
+      'POST',
+      invitePath,
+      ({ body }) => {
+        // The first request is kept; Android's HTTP layer resends it, unseen by the app, and every
+        // reply is lost. The server refuses the resends, so one invitation is kept.
+        const email = String((body as { email?: unknown }).email).toLowerCase();
+        if (!server.pending.includes(email)) server.pending.push(email);
+        throw new TypeError('Network request failed');
+      },
+      { once: true },
+    );
+    await f.controller.sendInvitation();
+    expect(writes(f)).toEqual([`POST ${invitePath}`]);
+    expect(server.pending).toEqual(['priya@example.com']);
+    expect(invite(f)).toMatchObject({
+      status: 'email',
+      emailError: null,
+      message:
+        'The connection dropped before Splitbook answered, so the invitation may have been sent. Sending again won’t invite them twice.',
+    });
+    expect(invite(f).message).not.toContain('Nothing was sent again');
+  });
+
   it('keeps the address after a failure, with the reason', async () => {
     const { f } = await onEmail();
     f.backend.reply(

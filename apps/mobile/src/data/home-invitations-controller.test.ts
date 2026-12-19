@@ -338,6 +338,42 @@ describe('Failures are said, and nothing is sent again', () => {
     expect(listed(f)).toContain('Goa trip');
   });
 
+  it('a resent join refused as no longer pending is settled by reading again: joined (#1323)', async () => {
+    const f = await onHome(['goa', 'cabin']);
+    f.backend.reply(
+      'POST',
+      answerPath(firstId),
+      () => {
+        // The first request joined; its reply was lost, and OkHttp's resend is refused.
+        const world = f.backend.world,
+          goa = world.invitedGroups.find(({ _id }) => _id === goaId)!;
+        world.invitations[0].status = 'accepted';
+        goa.members.push({
+          user: { _id: alexId, name: 'Alex Rivera', email: 'alex@example.test' },
+          role: 'member',
+          joinedAt: iso,
+        });
+        world.groups.push(goa);
+        world.groupsByAccount[alexId].push(goa);
+        return refusal(400, 'INVITATION_NOT_PENDING', 'Invitation is no longer pending');
+      },
+      { once: true },
+    );
+    f.sent();
+    await f.controller.answerInvitation(firstId, 'accept');
+    await settle();
+    expect(answered(f)).toHaveLength(1);
+    expect(writes(f)).toEqual([`POST ${answerPath(firstId)}`]);
+    expect(state(f)).toMatchObject({
+      status: 'idle',
+      notice: null,
+      done: { kind: 'joined', message: 'You joined Goa trip', groupId: goaId },
+    });
+    expect(shown(f)).toEqual(['Cabin weekend']);
+    // Home lists the Group from the server, without a refresh.
+    expect(listed(f)).toContain('Goa trip');
+  });
+
   it('a lost reply after the server declined is settled by reading again: declined', async () => {
     const f = await onHome();
     f.backend.reply(
