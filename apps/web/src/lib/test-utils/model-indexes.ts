@@ -67,6 +67,12 @@ export const MODEL_INDEXES = {
   ],
   invitations: [
     id,
+    {
+      name: 'invitedBy_1_creationRequest.key_1',
+      key: { invitedBy: 1, 'creationRequest.key': 1 },
+      unique: true,
+      partialFilterExpression: keyed,
+    },
     { name: 'invitedEmail_1_group_1', key: { invitedEmail: 1, group: 1 } },
     { name: 'status_1_expiresAt_1', key: { status: 1, expiresAt: 1 } },
     { name: 'token_1', key: { token: 1 }, unique: true },
