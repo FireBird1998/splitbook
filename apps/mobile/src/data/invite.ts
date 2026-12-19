@@ -43,6 +43,12 @@ export interface InviteState {
   emailError: string | null;
   /** A failure said on the sheet, such as a dropped request; nothing was sent again. */
   message: string | null;
+  /**
+   * The last address sent in this opening, with its `Idempotency-Key` (#1323). Send again for the
+   * same address reuses the key, so the server returns the invitation it already made; another
+   * address gets a new key.
+   */
+  attempt: { email: string; key: string } | null;
   done: InviteDone | null;
 }
 
@@ -60,6 +66,7 @@ export const closedInvite = (
   email: '',
   emailError: null,
   message: null,
+  attempt: null,
   done,
 });
 
@@ -69,12 +76,12 @@ export const inviteWords = {
   sent: (email: string) => `Invitation sent to ${email}`,
   newLinkReady: 'New invite link ready',
   /**
-   * The sent invitation's reply was lost: it may be there, and Send again would say so. Android's
-   * HTTP layer may itself have resent it (#1323), so this never says nothing was sent again; the
-   * server keeps one pending invitation per address, so a resend or Send again adds none.
+   * The sent invitation's reply was lost: it may be there. Send again reuses the address's key, so
+   * the server answers with the invitation if it was made (#1323). Android's HTTP layer may itself
+   * have resent it, so this never says nothing was sent again.
    */
   sendLost: (product: string) =>
-    `The connection dropped before ${product} answered, so the invitation may have been sent. Sending again won’t invite them twice.`,
+    `The connection dropped before ${product} answered, so the invitation may have been sent. Send again to check; it won’t invite them twice.`,
   sendFailed: (reason: string) => `The invitation wasn’t sent. ${reason}`,
   /** The link read after a lost reply is still the old one. */
   renewNotMade: 'The connection dropped, so no new link was made. Nothing was sent again.',

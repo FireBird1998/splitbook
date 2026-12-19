@@ -151,9 +151,9 @@ export interface HomeInvitationsOptions {
   current(owner: number): boolean;
   /**
    * A Group this member joined: its reads go, and the Groups list is read again from the server.
-   * Resolves once it has, with whether the list holds the Group.
+   * Resolves once it has, with whether the list holds the Group: null when it couldn't be read.
    */
-  joined(groupId: string, owner: number): Promise<boolean>;
+  joined(groupId: string, owner: number): Promise<boolean | null>;
   product: string;
 }
 
@@ -322,19 +322,20 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
       return await settled(joining ? 'joined' : 'declined');
     } catch (error) {
       if (error instanceof Superseded || !still()) return;
-      // OkHttp sends a write again when a pooled connection loses its reply (#1323): a join the
-      // server made is then refused as no longer pending. Read the Groups: if they hold the Group,
-      // this member is in it, so it joined as if the reply had come; otherwise it is the refusal.
-      if (
-        joining &&
-        error instanceof RequestError &&
-        error.code === 'INVITATION_NOT_PENDING' &&
-        (await options.joined(group.id, owner))
-      ) {
-        if (still()) await settled('joined', true);
-        return;
+      // OkHttp sends a write again when a pooled connection loses its reply (#1323), so a
+      // join the server made is refused as no longer pending. Read the Groups: holding the
+      // Group, it joined as if the reply had come; not holding it, it is the refusal; unread,
+      // it may have joined, as after a lost reply with no read.
+      if (joining && error instanceof RequestError && error.code === 'INVITATION_NOT_PENDING') {
+        const listed = await options.joined(group.id, owner);
+        if (!still()) return;
+        if (listed) return await settled('joined', true);
+        if (listed === null)
+          return leave({
+            invitationId,
+            message: invitationWords.joinUnknown(options.product, group.name),
+          });
       }
-      if (!still()) return;
       if (answeredElsewhere(error)) {
         answered.add(invitationId);
         leave({ invitationId: null, message: refusalSentence(error) }, without(state().rows));
@@ -368,12 +369,16 @@ export function createHomeInvitations(options: HomeInvitationsOptions) {
         message: joining ? invitationWords.joinNotSent(group.name) : invitationWords.declineNotSent,
       });
     if (!joining) return settled('declined');
-    // No longer pending: joined if the Groups list now holds the Group, else answered elsewhere.
-    if (await options.joined(group.id, owner)) {
-      if (still()) await settled('joined', true);
-      return;
-    }
+    // No longer pending: joined if the Groups list now holds the Group, else answered elsewhere;
+    // with the Groups unread, it may have joined.
+    const listed = await options.joined(group.id, owner);
     if (!still()) return;
+    if (listed) return await settled('joined', true);
+    if (listed === null)
+      return leave({
+        invitationId,
+        message: invitationWords.joinUnknown(options.product, group.name),
+      });
     answered.add(invitationId);
     leave(
       { invitationId: null, message: refusalVocabulary.INVITATION_NOT_PENDING.words },

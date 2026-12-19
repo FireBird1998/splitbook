@@ -374,6 +374,41 @@ describe('Failures are said, and nothing is sent again', () => {
     expect(listed(f)).toContain('Goa trip');
   });
 
+  it.each([
+    [
+      'answers 500',
+      (f: Fixture) => f.backend.fault('GET', '/api/groups', { status: 500, body: 'empty' }),
+    ],
+    ['loses its reply', (f: Fixture) => f.backend.fault('GET', '/api/groups', 'lost-reply')],
+  ])(
+    'a join refused as no longer pending whose Groups read %s may have joined (#1323)',
+    async (_name, failGroups) => {
+      const f = await onHome();
+      f.backend.reply(
+        'POST',
+        answerPath(firstId),
+        () => {
+          failGroups(f);
+          return refusal(400, 'INVITATION_NOT_PENDING', 'Invitation is no longer pending');
+        },
+        { once: true },
+      );
+      await f.controller.answerInvitation(firstId, 'accept');
+      await settle();
+      expect(answered(f)).toHaveLength(1);
+      // Neither joined nor refused: it can't be known, so it says so and keeps the row.
+      expect(state(f)).toMatchObject({
+        status: 'idle',
+        done: null,
+        notice: {
+          invitationId: firstId,
+          message: invitationWords.joinUnknown('Splitbook', 'Goa trip'),
+        },
+      });
+      expect(shown(f)).toEqual(['Goa trip']);
+    },
+  );
+
   it('a lost reply after the server declined is settled by reading again: declined', async () => {
     const f = await onHome();
     f.backend.reply(

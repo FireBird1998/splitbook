@@ -1870,8 +1870,10 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
     joined: async (groupId, owner) => {
       if (!current(owner)) return false;
       gainedGroup(groupId);
-      await homeQueries.listSince(owner);
-      return current(owner) && snapshot.groups.data.some((group) => group.id === groupId);
+      const answered = await homeQueries.listSince(owner);
+      if (!current(owner)) return false;
+      if (snapshot.groups.data.some((group) => group.id === groupId)) return true;
+      return answered ? false : null;
     },
     product: PRODUCT_NAME,
   });
@@ -7789,8 +7791,10 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
    * only on the member's tap. Any member may invite. The server keeps a pending invitation and
    * sends no email; the sheet closes with a Snackbar naming the address. Already invited, or an
    * address the server refuses, is said at the field in the server's words. A dropped request is
-   * said on the sheet and never sent again: Send again would be refused as already invited if it
-   * went.
+   * said on the sheet and never sent again on its own. Each address is sent with an
+   * `Idempotency-Key` kept for the opening (#1323): Android's HTTP layer resends a write whose
+   * reply was lost, and Send again for the same address reuses the key, so either is answered
+   * with the invitation the first request made, not refused as already invited.
    */
   const sendInvitation = async () => {
     const state = snapshot.invite,
@@ -7815,14 +7819,25 @@ export function createMobileController(config: MobileConfig, dependencies: Mobil
       attempt = inviteRequest,
       groupId = group.id,
       screen = state.screen;
+    // The server keeps addresses lowercased, so a change of case is the same address.
+    const same = state.attempt?.email.toLowerCase() === email.toLowerCase();
+    const key = same ? state.attempt!.key : dependencies.newSubmissionKey?.();
     publish({
       ...snapshot,
-      invite: { ...state, email, status: 'sending', emailError: null, message: null },
+      invite: {
+        ...state,
+        email,
+        status: 'sending',
+        emailError: null,
+        message: null,
+        attempt: key ? { email, key } : null,
+      },
     });
     try {
       const answer = await request(`/api/groups/${groupId}/invite`, owner, {
         method: 'POST',
         body: { email },
+        ...(key ? { idempotencyKey: key } : {}),
       });
       if (!inviteStill(owner, attempt, groupId, 'sending'))
         return settleInvite(owner, attempt, 'sending');
