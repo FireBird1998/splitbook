@@ -1,6 +1,6 @@
 import { useHeldUpdateModalNotice } from './held-update-surface';
 import { useMemo, useState, type ReactNode } from 'react';
-import { Modal, Pressable, ScrollView, View } from 'react-native';
+import { Keyboard, Modal, Pressable, ScrollView, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { getCurrency } from '@splitbook/shared/currency';
 import { MAX_EXTRA_CURRENCIES } from '@splitbook/shared/group-currencies';
@@ -506,7 +506,14 @@ function MainCurrencySheet({
             label={picked ? `Use ${picked}` : 'Use'}
             block
             disabled={!picked}
-            onPress={() => picked && actions.onChooseMain(picked)}
+            onPress={() => {
+              if (!picked) return;
+              // The confirm takes the list's place in this same sheet, so the search box leaves
+              // its window while it may hold the focus: blur it first, while it is still there,
+              // or Android's Back no longer reaches the sheet (#1322).
+              Keyboard.dismiss();
+              actions.onChooseMain(picked);
+            }}
           />
         }
       >

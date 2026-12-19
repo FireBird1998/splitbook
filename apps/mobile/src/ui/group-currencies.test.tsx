@@ -11,7 +11,7 @@ import { getSemanticTokens } from '@splitbook/shared/design-tokens';
 import type { GroupCurrencySettings } from '@splitbook/shared/group-currency-settings';
 import type { GroupCurrenciesState } from '../data/types';
 import { largeTextWindows, unreadText } from '../test-utils/layout';
-import { setWindow } from '../test-utils/native';
+import { keyboardDismissals, setWindow } from '../test-utils/native';
 import { closedCurrencyAdmin, type CurrencyAdminState } from '../data/currency-admin';
 import { GroupCurrencies, type CurrencyAdminActions } from './group-currencies';
 import { refreshedLabel } from './refresh-feedback';
@@ -330,6 +330,22 @@ describe('an admin’s currencies (#1309, board RelACurrencies)', () => {
     act(() => pressable(sheet, 'USD, US Dollar').props.onPress());
     act(() => pressable(sheet, 'Use USD').props.onPress());
     expect(admin.onChooseMain).toHaveBeenCalledWith('USD');
+  });
+
+  it('blurs the search before its confirm takes the list’s place, so Back still works (#1322)', () => {
+    // The confirm is drawn in the same sheet (one native Modal) as the list: a search box that
+    // leaves it holding the focus left Android's Back unheard there on a device.
+    const admin = changing('choosing');
+    const blurredFirst = vi.fn();
+    vi.mocked(admin.onChooseMain).mockImplementation(() => blurredFirst(keyboardDismissals()));
+    const { root } = view({ admin, state: ready({ data: unlocked }) });
+    const sheet = openSheet(root, 'Change the Main currency');
+    act(() => sheet.find((node) => isHost(node, 'TextInput')).props.onChangeText('GBP'));
+    act(() => pressable(sheet, 'GBP, British Pound').props.onPress());
+    expect(keyboardDismissals()).toBe(0);
+    act(() => pressable(sheet, 'Use GBP').props.onPress());
+    expect(admin.onChooseMain).toHaveBeenCalledWith('GBP');
+    expect(blurredFirst).toHaveBeenCalledWith(1);
   });
 
   it('confirms the change by naming the old and the new currency', () => {
