@@ -60,6 +60,11 @@ export function emitKeyboard(height: number, screenY = currentWindow.height - he
     listener({ endCoordinates: { height, screenY } });
 }
 
+/** How many times `Keyboard.dismiss`, which blurs the focused text box, has been called. */
+export function keyboardDismissals() {
+  return spies.dismissKeyboard.mock.calls.length;
+}
+
 /** Android's hardware or gesture Back; returns whether a listener handled it. */
 export function pressBack() {
   return backListeners.some((listener) => listener());
@@ -218,6 +223,7 @@ const spies = {
   setColorScheme: vi.fn(),
   openURL: vi.fn(),
   share: vi.fn(),
+  dismissKeyboard: vi.fn(),
 };
 
 function listen<Listener>(listeners: Listener[], listener: Listener) {
@@ -299,6 +305,7 @@ export const reactNative = {
     addEventListener: (_type: string, listener: () => boolean) => listen(backListeners, listener),
   },
   Keyboard: {
+    dismiss: spies.dismissKeyboard,
     isVisible: () => keyboardHeight > 0,
     metrics: () => (keyboardHeight ? { height: keyboardHeight, screenY: keyboardTop } : undefined),
     addListener: (
