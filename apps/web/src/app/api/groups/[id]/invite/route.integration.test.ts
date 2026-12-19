@@ -8,6 +8,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DEMO_PERSONAS, DEMO_PERSONA_IDS } from '@/lib/demo-personas';
 import { groupService } from '@/lib/services/group.service';
+import Invitation from '@/lib/models/Invitation';
 import { integrationTestDb } from '@/lib/test-utils/integration-db';
 import {
   callRoute,
@@ -48,13 +49,14 @@ async function coorgWeekend() {
   return groupId;
 }
 
-function inviteByEmail(groupId: string, cookie: string, email: string) {
+function inviteByEmail(groupId: string, cookie: string, email: string, key?: string) {
   return callRoute(invite.POST, {
     method: 'POST',
     path: `/api/groups/${groupId}/invite`,
     params: { id: groupId },
     cookie,
     body: { email },
+    ...(key ? { headers: { 'Idempotency-Key': key } } : {}),
   });
 }
 
@@ -117,5 +119,93 @@ describe('POST /api/groups/[id]/invite', () => {
       status: 422,
       body: { error: 'Invalid email address', status: 422, code: 'VALIDATION_ERROR' },
     });
+  });
+});
+
+// Android's HTTP layer sends a write again when a pooled connection loses its reply (#1323). A
+// send key makes the repeat return the invitation the first send made.
+describe('POST /api/groups/[id]/invite with an Idempotency-Key', () => {
+  const key = 'android-invite-0001';
+
+  it('answers a repeat of the same send with the invitation it made, kept once', async () => {
+    const groupId = await coorgWeekend();
+    const sam = await signIn('sam');
+
+    const first = await inviteByEmail(groupId, sam, PRIYA_EMAIL, key);
+    const again = await inviteByEmail(groupId, sam, PRIYA_EMAIL, key);
+
+    expect(first.status).toBe(201);
+    expect(again).toEqual(first);
+    expect(again.body.data).not.toHaveProperty('creationRequest');
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(1);
+    expect(await priyasPendingGroups()).toEqual(['Coorg Weekend']);
+  });
+
+  it('ends two concurrent sends with the same key as one invitation, both answered 201', async () => {
+    const groupId = await coorgWeekend();
+    const sam = await signIn('sam');
+
+    const [one, two] = await Promise.all([
+      inviteByEmail(groupId, sam, PRIYA_EMAIL, key),
+      inviteByEmail(groupId, sam, PRIYA_EMAIL, key),
+    ]);
+
+    expect([one.status, two.status]).toEqual([201, 201]);
+    expect(one.body.data._id).toBe(two.body.data._id);
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(1);
+  });
+
+  it('refuses the same key for another address, as a Group creation key is', async () => {
+    const groupId = await coorgWeekend();
+    const sam = await signIn('sam');
+    await inviteByEmail(groupId, sam, PRIYA_EMAIL, key);
+
+    const other = await inviteByEmail(groupId, sam, 'someone@example.test', key);
+
+    expect(other).toEqual({
+      status: 409,
+      body: {
+        error: 'This submission key was already used for different data. Start a new submission.',
+        status: 409,
+        code: 'IDEMPOTENCY_CONFLICT',
+      },
+    });
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(1);
+  });
+
+  it('keeps one sender’s key apart from another’s', async () => {
+    const groupId = await coorgWeekend();
+    await inviteByEmail(groupId, await signIn('alex'), 'someone@example.test', key);
+
+    const sams = await inviteByEmail(groupId, await signIn('sam'), PRIYA_EMAIL, key);
+
+    expect(sams.status).toBe(201);
+    expect(sams.body.data.invitedEmail).toBe(PRIYA_EMAIL);
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(2);
+  });
+
+  it('still refuses an address someone else already invited', async () => {
+    const groupId = await coorgWeekend();
+    await inviteByEmail(groupId, await signIn('alex'), PRIYA_EMAIL);
+
+    const mine = await inviteByEmail(groupId, await signIn('sam'), PRIYA_EMAIL, key);
+
+    expect(mine).toEqual({
+      status: 409,
+      body: { error: 'This person has already been invited', status: 409, code: 'ALREADY_INVITED' },
+    });
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(1);
+  });
+
+  it('refuses a malformed key, as Group creation does, and invites nobody', async () => {
+    const groupId = await coorgWeekend();
+
+    const refused = await inviteByEmail(groupId, await signIn('sam'), PRIYA_EMAIL, 'bad key');
+
+    expect(refused).toEqual({
+      status: 422,
+      body: { error: 'Invalid submission key', status: 422, code: 'INVALID_IDEMPOTENCY_KEY' },
+    });
+    expect(await Invitation.countDocuments({ group: groupId })).toBe(0);
   });
 });
