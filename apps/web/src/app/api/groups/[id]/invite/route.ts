@@ -10,6 +10,7 @@ import {
 } from '@/lib/utils/api-response';
 import { groupService } from '@/lib/services/group.service';
 import { invitationService } from '@/lib/services/invitation.service';
+import { parseIdempotencyKey } from '@/lib/financial-write';
 import { z } from 'zod/v4';
 
 const inviteSchema = z.object({
@@ -33,7 +34,13 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return error('Invalid email address', 422, 'VALIDATION_ERROR');
     }
 
-    const invitation = await invitationService.create(id, parsed.data.email, user.id!);
+    // A keyed repeat returns the invitation the first send made, instead of already invited.
+    const invitation = await invitationService.create(
+      id,
+      parsed.data.email,
+      user.id!,
+      parseIdempotencyKey(req.headers.get('Idempotency-Key')),
+    );
     return success(invitation, 201);
   } catch (err) {
     return serverError(err);

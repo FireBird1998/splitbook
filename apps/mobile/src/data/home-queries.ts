@@ -734,7 +734,12 @@ export function createHomeQueries(session: HomeSession) {
      * change did. A read since the change, such as Home's own if the member went back to it,
      * is joined while under way and kept once it has answered, unless it is a saved copy.
      */
-    listSince: (owner: number) => readNow(0, owner, true),
+    listSince: async (owner: number) => {
+      await readNow(0, owner, true);
+      // Whether the list now shown is the server's answer: false after a failed read, or a saved one.
+      const state = held(keys()[0]);
+      return state?.status === 'success' && state.data?.source === 'network';
+    },
     /**
      * Reads the Groups list now, and its figures after it, and `show`s Home: the read starts
      * first, so the publish that shows Home shows the list loading (Check Groups, joining).

@@ -1234,6 +1234,19 @@ member, or the inviter's own, is invited all the same, and an archived Group
 still accepts invitations. Android's Invite by email (#1307) sends one trimmed
 address, once, and never again on its own after a dropped request.
 
+An optional `Idempotency-Key` header (#1323) follows Group creation: a key must
+match `^[A-Za-z0-9][A-Za-z0-9._:-]{7,127}$` (otherwise **422**
+`INVALID_IDEMPOTENCY_KEY`), and it is scoped to the sender. A repeat with the
+same key, for the same Group and the same lowercased, trimmed address, answers
+**201** with the invitation the first request made, whatever its status now,
+instead of `ALREADY_INVITED`; the same key for another Group or address is
+refused with **409** `IDEMPOTENCY_CONFLICT`. An earlier invitation sent without
+that key is still refused as `ALREADY_INVITED`. Two concurrent requests with one
+key end as one invitation. A request without a key behaves as before; the web
+sends none. Android sends one key per address it sends, so a resend by its HTTP
+layer after a lost reply, or Send again for the same address, returns the
+invitation that was made.
+
 The record carries a unique `token`, but **no endpoint accepts it** — accept and
 decline are keyed on the invitation `_id` plus a match against the caller's
 email.
@@ -1297,7 +1310,10 @@ image }`.
 Android's Home (#1308) reads `GET /api/invitations` online only while Home
 shows, and keeps no saved copy. Join and Decline send one answer, once; a lost
 reply is settled by reading the invitations (and, for a join, the Groups) again,
-never by sending again.
+never by sending again. Android's HTTP layer can resend an accept whose reply was
+lost; the server answers that resend with `INVITATION_NOT_PENDING`, so the app
+reads the Groups and counts a Join whose Group they hold as joined, and one
+whose Groups it can't read as one that may have joined (#1323).
 
 ### GET /api/join/[code] 🔓
 

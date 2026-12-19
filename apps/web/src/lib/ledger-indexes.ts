@@ -30,6 +30,13 @@ async function createLedgerWriteIndexes(db: LedgerIndexDatabase): Promise<void> 
       { createdBy: 1, 'creationRequest.key': 1 },
       { unique: true, partialFilterExpression: { 'creationRequest.key': { $type: 'string' } } },
     );
+  // An email invitation's send key is scoped to its sender (#1323).
+  await db
+    .collection('invitations')
+    .createIndex(
+      { invitedBy: 1, 'creationRequest.key': 1 },
+      { unique: true, partialFilterExpression: { 'creationRequest.key': { $type: 'string' } } },
+    );
   await db
     .collection('expenses')
     .createIndex(

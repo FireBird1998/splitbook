@@ -157,7 +157,6 @@ export function membersFixture(roles: Record<string, Role>, details: GroupDetail
       tagRequests: undefined,
       groupCreations: undefined,
       netInfo: undefined,
-      newSubmissionKey: undefined,
     },
   });
   phone.stores.owner.value = alexId;

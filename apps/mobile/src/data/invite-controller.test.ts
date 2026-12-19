@@ -22,6 +22,15 @@ function inviting(f: MembersFixture, { code = 'deadbeef' as string | null } = {}
     expiresAt: '2026-11-22T12:00:00.000Z',
     pending: [] as string[],
     inviteBodies: [] as unknown[],
+    /** Each send's `Idempotency-Key`, or null for none. */
+    inviteKeys: [] as (string | null)[],
+    /** The address each key made an invitation for, as the web keeps it (#1323). */
+    sentByKey: new Map<string, string>(),
+    /**
+     * The next send's reply is lost and Android's HTTP layer sends it again: the server answers
+     * both, and only the second answer reaches the app.
+     */
+    resendNext: false,
     nextCodes: ['cafe1234', 'beef5678'],
   };
   const link = () =>
@@ -38,27 +47,52 @@ function inviting(f: MembersFixture, { code = 'deadbeef' as string | null } = {}
     server.expiresAt = '2026-11-22T13:00:00.000Z';
     return Response.json({ data: link(), status: 201 }, { status: 201 });
   });
-  f.backend.reply('POST', invitePath, ({ body }) => {
+  const answerInvite = (body: unknown, key: string | null) => {
     server.inviteBodies.push(body);
+    server.inviteKeys.push(key);
     const email = String((body as { email?: unknown }).email).toLowerCase();
+    const invitation = (status: number) =>
+      Response.json(
+        {
+          data: {
+            _id: 'd00000000000000000000001',
+            group: { _id: groupId, name: 'Maple House', category: 'home' },
+            invitedBy: {
+              _id: alexId,
+              name: 'Alex Rivera',
+              email: 'alex@example.test',
+              image: null,
+            },
+            invitedEmail: email,
+            status: 'pending',
+            expiresAt: '2026-11-22T12:00:00.000Z',
+          },
+          status,
+        },
+        { status },
+      );
+    const made = key ? server.sentByKey.get(key) : undefined;
+    if (made !== undefined)
+      return made === email
+        ? invitation(201)
+        : refusal(
+            409,
+            'IDEMPOTENCY_CONFLICT',
+            'This submission key was already used for different data. Start a new submission.',
+          );
     if (server.pending.includes(email))
       return refusal(409, 'ALREADY_INVITED', 'This person has already been invited');
     server.pending.push(email);
-    return Response.json(
-      {
-        data: {
-          _id: 'd00000000000000000000001',
-          group: { _id: groupId, name: 'Maple House', category: 'home' },
-          invitedBy: { _id: alexId, name: 'Alex Rivera', email: 'alex@example.test', image: null },
-          invitedEmail: email,
-          status: 'pending',
-          token: 'secret',
-          expiresAt: '2026-11-22T12:00:00.000Z',
-        },
-        status: 201,
-      },
-      { status: 201 },
-    );
+    if (key) server.sentByKey.set(key, email);
+    return invitation(201);
+  };
+  f.backend.reply('POST', invitePath, ({ body, headers }) => {
+    const key = headers.get('Idempotency-Key');
+    if (server.resendNext) {
+      server.resendNext = false;
+      answerInvite(body, key);
+    }
+    return answerInvite(body, key);
   });
   return server;
 }
@@ -220,6 +254,8 @@ describe('Invite by email', () => {
       message: null,
       done: null,
     });
+    // Sent with a key, which the earlier invitation doesn't have: still a refusal (#1323).
+    expect(server.inviteKeys).toEqual(['test-phone-key-1']);
   });
 
   it('says the server’s refusal of the address at the field', async () => {
@@ -249,9 +285,83 @@ describe('Invite by email', () => {
       message: inviteWords.sendLost('Splitbook'),
     });
     expect(writes(f)).toEqual([`POST ${invitePath}`]);
-    // Sending again, on the member's tap, is refused as already invited: it went.
+    // Sending again, on the member's tap, reuses the key: the server answers with the invitation
+    // the first send made (#1323), and keeps one.
     await f.controller.sendInvitation();
-    expect(invite(f).emailError).toBe('This person has already been invited');
+    expect(server.inviteKeys).toEqual(['test-phone-key-1', 'test-phone-key-1']);
+    expect(invite(f)).toMatchObject({
+      status: 'closed',
+      done: { kind: 'sent', message: 'Invitation sent to priya@example.com' },
+    });
+    expect(server.pending).toEqual(['priya@example.com']);
+  });
+
+  it('a first reply lost and resent by the HTTP layer shows as sent (#1323)', async () => {
+    const { f, server } = await onEmail();
+    f.controller.changeInviteEmail('priya@example.com');
+    server.resendNext = true;
+    await f.controller.sendInvitation();
+    // The app sent once; the server got both and kept one invitation.
+    expect(writes(f)).toEqual([`POST ${invitePath}`]);
+    expect(server.inviteKeys).toEqual(['test-phone-key-1', 'test-phone-key-1']);
+    expect(server.pending).toEqual(['priya@example.com']);
+    expect(invite(f)).toMatchObject({
+      status: 'closed',
+      emailError: null,
+      done: { kind: 'sent', message: 'Invitation sent to priya@example.com' },
+    });
+  });
+
+  it('a changed address gets a new key; the same address in another case keeps it', async () => {
+    const { f, server } = await onEmail();
+    f.controller.changeInviteEmail('priya@example.com');
+    f.backend.fault('POST', invitePath, 'lost-reply', { once: true });
+    await f.controller.sendInvitation();
+    f.controller.changeInviteEmail('Priya@Example.com');
+    f.backend.fault('POST', invitePath, 'lost-reply', { once: true });
+    await f.controller.sendInvitation();
+    f.controller.changeInviteEmail('sam@example.com');
+    await f.controller.sendInvitation();
+    expect(
+      f.backend.requests
+        .filter((r) => r.method === 'POST' && r.url.pathname === invitePath)
+        .map((r) => r.headers.get('Idempotency-Key')),
+    ).toEqual(['test-phone-key-1', 'test-phone-key-1', 'test-phone-key-2']);
+    expect(server.pending).toEqual(['sam@example.com']);
+  });
+
+  it('with every reply lost, never says nothing was sent again (#1323)', async () => {
+    const { f, server } = await onEmail();
+    f.controller.changeInviteEmail('priya@example.com');
+    f.backend.reply(
+      'POST',
+      invitePath,
+      ({ body, headers }) => {
+        // The first request is kept; Android's HTTP layer resends it, unseen by the app, and every
+        // reply is lost. The resends carry its key, so one invitation is kept.
+        const email = String((body as { email?: unknown }).email).toLowerCase();
+        if (!server.pending.includes(email)) server.pending.push(email);
+        server.sentByKey.set(headers.get('Idempotency-Key')!, email);
+        throw new TypeError('Network request failed');
+      },
+      { once: true },
+    );
+    await f.controller.sendInvitation();
+    expect(writes(f)).toEqual([`POST ${invitePath}`]);
+    expect(server.pending).toEqual(['priya@example.com']);
+    expect(invite(f)).toMatchObject({
+      status: 'email',
+      emailError: null,
+      message:
+        'The connection dropped before Splitbook answered, so the invitation may have been sent. Send again to check; it won’t invite them twice.',
+    });
+    expect(invite(f).message).not.toContain('Nothing was sent again');
+    // Send again checks: the same key is answered with the invitation that was made.
+    await f.controller.sendInvitation();
+    expect(invite(f).done).toEqual({
+      kind: 'sent',
+      message: 'Invitation sent to priya@example.com',
+    });
     expect(server.pending).toEqual(['priya@example.com']);
   });
 

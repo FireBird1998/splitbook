@@ -9,13 +9,31 @@ import '@/lib/models/User';
 import { activityService } from './activity.service';
 import { invitationEmailMatches } from '@splitbook/shared/invitation-ownership';
 import crypto from 'crypto';
+import { assertCreateReplay, createRequestMetadata } from '@/lib/financial-write';
+import { ensureLedgerWriteIndexes } from '@/lib/ledger-indexes';
+
+/** What a sent invitation's answer carries of its Group and its sender. */
+const SENT_FIELDS = [
+  { path: 'group', select: 'name category' },
+  { path: 'invitedBy', select: 'name email image' },
+];
 
 export class InvitationService {
   /**
-   * Create an email invitation.
+   * Create an email invitation. With a send key (#1323), a repeat of that send by the same sender,
+   * for the same Group and address, returns the invitation it made instead of refusing it as
+   * already invited: Android's HTTP layer resends a write whose reply was lost. The same key with
+   * another Group or address is refused, as a Group creation key is.
    */
-  async create(groupId: string, email: string, invitedById: string) {
+  async create(groupId: string, email: string, invitedById: string, requestKey?: string) {
     await connectDB();
+    const command = { group: groupId, invitedEmail: email.trim().toLowerCase() };
+
+    if (requestKey) {
+      await ensureLedgerWriteIndexes();
+      const replay = await this.findSent(invitedById, requestKey, command);
+      if (replay) return replay;
+    }
 
     // Check if already a member
     const group = await Group.findById(groupId);
@@ -24,12 +42,15 @@ export class InvitationService {
     // Check for existing pending invitation
     const existing = await Invitation.findOne({
       group: groupId,
-      invitedEmail: email.toLowerCase(),
+      invitedEmail: command.invitedEmail,
       status: 'pending',
       expiresAt: { $gt: new Date() },
     });
 
     if (existing) {
+      // A concurrent send with the same key may have made it since the check above.
+      const replay = requestKey && (await this.findSent(invitedById, requestKey, command));
+      if (replay) return replay;
       throw new Refusal('ALREADY_INVITED');
     }
 
@@ -37,20 +58,43 @@ export class InvitationService {
     const expiresAt = new Date();
     expiresAt.setDate(expiresAt.getDate() + 7); // 7 day expiry
 
-    const invitation = await withGroupMutation(groupId, async () =>
-      Invitation.create({
-        group: groupId,
-        invitedBy: invitedById,
-        invitedEmail: email.toLowerCase(),
-        token,
-        expiresAt,
-      }),
-    );
+    let invitation;
+    try {
+      invitation = await withGroupMutation(groupId, async () =>
+        Invitation.create({
+          group: groupId,
+          invitedBy: invitedById,
+          invitedEmail: command.invitedEmail,
+          token,
+          expiresAt,
+          ...(requestKey ? { creationRequest: createRequestMetadata(requestKey, command) } : {}),
+        }),
+      );
+    } catch (err) {
+      // A concurrent send with the same key committed first.
+      if (requestKey && (err as { code?: number }).code === 11000) {
+        const replay = await this.findSent(invitedById, requestKey, command);
+        if (replay) return replay;
+      }
+      throw err;
+    }
 
-    return invitation.populate([
-      { path: 'group', select: 'name category' },
-      { path: 'invitedBy', select: 'name email image' },
-    ]);
+    return invitation.populate(SENT_FIELDS);
+  }
+
+  /** The invitation an earlier send with this key made, if the same sender sent the same. */
+  private async findSent(
+    invitedById: string,
+    requestKey: string,
+    command: { group: string; invitedEmail: string },
+  ) {
+    const sent = await Invitation.findOne({
+      invitedBy: invitedById,
+      'creationRequest.key': requestKey,
+    }).select('+creationRequest');
+    if (!sent) return null;
+    assertCreateReplay(sent.creationRequest!, command);
+    return sent.populate(SENT_FIELDS);
   }
 
   /**
